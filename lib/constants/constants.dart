@@ -25,8 +25,8 @@ const double kTabletWidth = 1300;
 const double kDesktopWidth = 1290;
 
 // Server addresses are not kept in git. Local runs use localhost; a server build passes
-// the real address: flutter build web --dart-define=API_SERVER=host:4090 --dart-define=MQTT_SERVER=ws://host:9001
-// (deploy.sh in 3tier-dev does this).
+// the real address: flutter build web --dart-define=API_SERVER=<api host> --dart-define=MQTT_SERVER=ws://<mqtt host>:9001
+// API_SERVER has no port when nginx forwards /api on port 80; use host:4090 only for a direct backend.
 const String kApiServer = String.fromEnvironment('API_SERVER', defaultValue: 'localhost:4090');
 const String kMqttServer = String.fromEnvironment('MQTT_SERVER', defaultValue: 'ws://localhost:9001');
 

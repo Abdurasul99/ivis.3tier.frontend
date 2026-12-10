@@ -56,6 +56,19 @@ void main() {
     expect(jsonDecode(requests[1].body), <String, dynamic>{'limit': 300, 'offset': 0, 'include_objects': false});
   });
 
+  test('operation days of one vehicle (timeline calendar)', () async {
+    await repository.requestVehicleOperationDays(vehicleId: 10, days: 180);
+    expect(requests.single.url.path, '/api/vehicle/dailyOperationStats');
+    expect(jsonDecode(requests.single.body), <String, dynamic>{'vehicle_id': 10, 'days': 180});
+  });
+
+  test('history window keeps device zero, the range and the page size', () async {
+    await repository.requestVehicleHistoryWindow(vehicleId: 0, fromMs: 1000, toMs: 2000, limit: 50);
+    expect(requests.single.url.path, '/api/vehicle/history');
+    expect(jsonDecode(requests.single.body),
+        <String, dynamic>{'vehicle_id': 0, 'from': 1000, 'to': 2000, 'limit': 50, 'offset': 0});
+  });
+
   test('sends the session token when the user controller exists', () async {
     final user = Get.put(UserController());
     user.accessTokenForTest = 'map-test-token';

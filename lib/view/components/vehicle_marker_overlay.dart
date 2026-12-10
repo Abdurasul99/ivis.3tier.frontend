@@ -111,6 +111,9 @@ class VehicleMarkerOverlay extends StatefulWidget {
   final List<OverlayVehicle> vehicles;
   final ValueListenable<OverlayCameraSnapshot> cameraSnapshot;
   final void Function(int vehicleId, LatLng position)? onVehicleTap;
+
+  /// Pointer over a vehicle (its id and position) or off it (nulls): the 3D preview on the map.
+  final void Function(int? vehicleId, LatLng? position)? onVehicleHover;
   final double markerSize; // 사용 안 됨 — 줌별 adaptive 로 대체. 호환성을 위해 유지.
 
   const VehicleMarkerOverlay({
@@ -118,6 +121,7 @@ class VehicleMarkerOverlay extends StatefulWidget {
     required this.vehicles,
     required this.cameraSnapshot,
     this.onVehicleTap,
+    this.onVehicleHover,
     this.markerSize = 48.0,
   });
 
@@ -180,6 +184,11 @@ class _VehicleMarkerOverlayState extends State<VehicleMarkerOverlay> {
                       onTap: widget.onVehicleTap != null
                           ? () => widget.onVehicleTap!(
                               p.vehicle.id, p.vehicle.position)
+                          : null,
+                      onHover: widget.onVehicleHover != null
+                          ? (bool inside) => widget.onVehicleHover!(
+                              inside ? p.vehicle.id : null,
+                              inside ? p.vehicle.position : null)
                           : null,
                     ),
                   ),
@@ -359,6 +368,7 @@ class _VehicleIcon extends StatelessWidget {
   final bool online;
   final double size;
   final VoidCallback? onTap;
+  final ValueChanged<bool>? onHover;
 
   const _VehicleIcon({
     required this.headingDeg,
@@ -366,6 +376,7 @@ class _VehicleIcon extends StatelessWidget {
     required this.online,
     required this.size,
     this.onTap,
+    this.onHover,
   });
 
   @override
@@ -425,10 +436,15 @@ class _VehicleIcon extends StatelessWidget {
           top: hitMargin > 0 ? hitMargin : 0,
           width: size < 32 ? size : 32,
           height: size < 32 ? size : 32,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onTap,
-            child: const SizedBox.expand(),
+          child: MouseRegion(
+            cursor: onTap != null ? SystemMouseCursors.click : MouseCursor.defer,
+            onEnter: onHover != null ? (_) => onHover!(true) : null,
+            onExit: onHover != null ? (_) => onHover!(false) : null,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTap,
+              child: const SizedBox.expand(),
+            ),
           ),
         ),
       ],

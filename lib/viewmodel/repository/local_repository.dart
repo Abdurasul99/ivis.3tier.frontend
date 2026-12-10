@@ -6,6 +6,8 @@ class LocalRepository {
   final String rememberMeKey = "rememberMe";
   final String loginEmailKey = "loginEmail";
   final String localeCodeKey = "localeCode";
+  // Dashboard toolbar items switched off in 설정 → 대시보드 관리 (this browser only).
+  final String dashboardHiddenWidgetsKey = "dashboardHiddenWidgets";
 
   Future<bool> saveAccessToken(String accessToken) async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -45,6 +47,16 @@ class LocalRepository {
   Future<String> getLocaleCode() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
     return prefs.getString(localeCodeKey) ?? 'ko';
+  }
+
+  Future<bool> saveHiddenDashboardWidgets(List<String> names) async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    return prefs.setStringList(dashboardHiddenWidgetsKey, names);
+  }
+
+  Future<List<String>> getHiddenDashboardWidgets() async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    return prefs.getStringList(dashboardHiddenWidgetsKey) ?? <String>[];
   }
 
   Future clearAccessToken() async {

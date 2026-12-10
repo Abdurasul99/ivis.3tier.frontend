@@ -17,7 +17,10 @@ import '../../model/object_model.dart';
 import '../../view/components/dashboard/objects_status_grid.dart';
 import '../../view/components/dashboard/grid_locale_text.dart';
 import '../../view/components/infra_vehicle_map.dart';
+import '../../view/components/objects3d/objects3d_map_preview.dart' show Objects3DSidePanel;
+import '../../view/components/objects3d/objects3d_split.dart';
 import '../../viewmodel/controller/dashboard_controller.dart';
+import '../../viewmodel/controller/dashboard_widgets_controller.dart';
 import '../../viewmodel/controller/helper/dashboard_format_helper.dart';
 import '../../viewmodel/controller/locale_controller.dart';
 import '../../viewmodel/repository/log_repository.dart';
@@ -1905,22 +1908,43 @@ class _TabDashboardState extends State<TabDashboard>
 
   Widget _buildMapPanel() {
     // 버튼(팔로우·지도닫기)은 infra_vehicle_map.dart 내부 Stack에서 직접 배치
-    return Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFE0E0E0)),
+    // The 3D side panel opens right of the map in every map placement and in full-map mode.
+    return Objects3DSplit(
+      side: _buildObjects3DSide(),
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE0E0E0)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: AbsorbPointer(
+              absorbing: _isDialogOpen,
+              child: InfraVehicleMapPanel(key: _mapPanelKey),
+            ),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: AbsorbPointer(
-            absorbing: _isDialogOpen,
-            child: InfraVehicleMapPanel(key: _mapPanelKey),
-          ),
-        ),
-      ],
+        ],
+      ),
+    );
+  }
+
+  // Keeps the 3D view when the panel moves between layouts (full map, split, table only).
+  final GlobalKey _objects3DPanelKey = GlobalKey();
+
+  /// The 3D side panel while it is open (toolbar chip or marker click), else null.
+  Widget? _buildObjects3DSide() {
+    if (!_controller.isObjects3DOpen) return null;
+    return AbsorbPointer(
+      absorbing: _isDialogOpen,
+      child: Objects3DSidePanel(
+        key: _objects3DPanelKey,
+        entityType: _controller.objects3DEntityType,
+        deviceId: _controller.objects3DDeviceId,
+        onClose: _controller.closeObjects3D,
+      ),
     );
   }
 
@@ -2342,7 +2366,19 @@ class _TabDashboardState extends State<TabDashboard>
     );
   }
 
+  // 설정 → 대시보드 관리 can switch every item of the segment off: then it is not drawn at all.
+  bool get _entitySegmentVisible => <DashboardWidget>[
+        DashboardWidget.vehicle,
+        DashboardWidget.infra,
+        DashboardWidget.map,
+        DashboardWidget.objects3D,
+      ].any(_controller.isWidgetShown);
+
   Widget _buildEntitySegment() {
+    final bool vehicleShown = _controller.isWidgetShown(DashboardWidget.vehicle);
+    final bool infraShown = _controller.isWidgetShown(DashboardWidget.infra);
+    final bool mapShown = _controller.isWidgetShown(DashboardWidget.map);
+    final bool objects3DShown = _controller.isWidgetShown(DashboardWidget.objects3D);
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
@@ -2353,23 +2389,31 @@ class _TabDashboardState extends State<TabDashboard>
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           // 엔티티 선택
-          _buildEntityChip(FmsEntityType.vehicle, t('차량'),
-              icon: Icons.directions_car_rounded),
-          const SizedBox(width: 2),
-          _buildEntityChip(FmsEntityType.infra, t('인프라'),
-              icon: Icons.cell_tower_rounded),
-          // 구분선
-          Container(
-            width: 1,
-            height: 18,
-            margin: const EdgeInsets.symmetric(horizontal: 6),
-            color: const Color(0xFFCDD0D5),
-          ),
+          if (vehicleShown)
+            _buildEntityChip(FmsEntityType.vehicle, t('차량'),
+                icon: Icons.directions_car_rounded),
+          if (vehicleShown && infraShown) const SizedBox(width: 2),
+          if (infraShown)
+            _buildEntityChip(FmsEntityType.infra, t('인프라'),
+                icon: Icons.cell_tower_rounded),
+          // 구분선 (only between entity buttons and the map / 3D chips)
+          if ((vehicleShown || infraShown) && (mapShown || objects3DShown))
+            Container(
+              width: 1,
+              height: 18,
+              margin: const EdgeInsets.symmetric(horizontal: 6),
+              color: const Color(0xFFCDD0D5),
+            ),
           // 지도 모드 토글
-          _buildMapChip(),
-          if (_controller.isMapView && !_controller.isFullMapMode) ...<Widget>[
+          if (mapShown) _buildMapChip(),
+          if (mapShown && _controller.isMapView && !_controller.isFullMapMode) ...<Widget>[
             const SizedBox(width: 2),
             _buildMapPlacementChip(),
+          ],
+          // 3D side panel: also opens from the map markers (hover: preview, click: panel)
+          if (objects3DShown) ...<Widget>[
+            if (mapShown) const SizedBox(width: 2),
+            _buildObjects3DChip(),
           ],
         ],
       ),
@@ -2484,6 +2528,61 @@ class _TabDashboardState extends State<TabDashboard>
     );
   }
 
+
+  // Opens / closes the 3D side panel (selected entity type, latest device).
+  Widget _buildObjects3DChip() {
+    final bool isSelected = _controller.isObjects3DOpen;
+
+    return GestureDetector(
+      onTap: () {
+        if (!mounted) return;
+        // the device selected on the map (list or marker), else the panel picks the newest
+        final InfraVehicleMapPanelState? map = _mapPanelKey.currentState;
+        final int? selected = _controller.currentEntityType == FmsEntityType.vehicle
+            ? map?.selectedVehicleId
+            : map?.selectedInfraId;
+        _controller.toggleObjects3D(deviceId: selected);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeInOut,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFF005CB2) : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+          boxShadow: isSelected
+              ? <BoxShadow>[
+                  BoxShadow(
+                    color: const Color(0xFF005CB2).withValues(alpha: 0.25),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : const <BoxShadow>[],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              Icons.view_in_ar_rounded,
+              size: 15,
+              color: isSelected ? Colors.white : const Color(0xFF6B7280),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              t('3D 객체'),
+              style: TextStyle(
+                fontSize: 13,
+                fontFamily: 'pretendard',
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                color: isSelected ? Colors.white : const Color(0xFF6B7280),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   IconData _placementIcon(_MapPanelPlacement placement) {
     switch (placement) {
@@ -3191,9 +3290,9 @@ class _TabDashboardState extends State<TabDashboard>
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: <Widget>[
-          _buildEntitySegment(),
+          if (_entitySegmentVisible) _buildEntitySegment(),
           if (!_controller.isFullMapMode) ...<Widget>[
-            const SizedBox(width: 16),
+            if (_entitySegmentVisible) const SizedBox(width: 16),
             _buildFilters(),
             const SizedBox(width: 16),
             _buildColumnFilterButton(),
@@ -3206,34 +3305,37 @@ class _TabDashboardState extends State<TabDashboard>
             _buildDataDownloadButton(),
             const SizedBox(width: 8),
             // 객체 현황 패널 토글
-            Tooltip(
-              message:
-                  _controller.isObjectsStatusOpen
-                      ? t('객체 현황 닫기')
-                      : t('객체 현황 표시'),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                decoration: BoxDecoration(
-                  color: _controller.isObjectsStatusOpen
-                      ? const Color(0xFFE3F2FD)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: IconButton(
-                  icon: Icon(
-                    Icons.radar_rounded,
+            if (_controller.isWidgetShown(DashboardWidget.objectsStatus))
+              Tooltip(
+                message:
+                    _controller.isObjectsStatusOpen
+                        ? t('객체 현황 닫기')
+                        : t('객체 현황 표시'),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  decoration: BoxDecoration(
                     color: _controller.isObjectsStatusOpen
-                        ? const Color(0xFF1565C0)
-                        : const Color(0xFF9E9E9E),
-                    size: 22,
+                        ? const Color(0xFFE3F2FD)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  onPressed: () => _controller.toggleObjectsStatus(),
+                  child: IconButton(
+                    icon: Icon(
+                      Icons.radar_rounded,
+                      color: _controller.isObjectsStatusOpen
+                          ? const Color(0xFF1565C0)
+                          : const Color(0xFF9E9E9E),
+                      size: 22,
+                    ),
+                    onPressed: () => _controller.toggleObjectsStatus(),
+                  ),
                 ),
               ),
-            ),
             const SizedBox(width: 4),
-            if (!_controller.isMapView) _buildMapToggleButton(),
-            if (!_controller.isMapView) const SizedBox(width: 8),
+            if (!_controller.isMapView && _controller.isWidgetShown(DashboardWidget.map)) ...<Widget>[
+              _buildMapToggleButton(),
+              const SizedBox(width: 8),
+            ],
             const SizedBox(width: 4),
             Text(
               l10n('전체 ${_controller.totalCount}',
@@ -3304,39 +3406,14 @@ class _TabDashboardState extends State<TabDashboard>
                           return _buildMapPanel();
                         }
                         if (!controller.isMapView) {
-                          // 지도 없는 모드: 객체 현황 패널이 열리면 우측에 병렬 배치
-                          if (controller.isObjectsStatusOpen) {
-                            final double statusPanelWidth =
-                                _statusPanelWidthWithin(
-                                    constraints.maxWidth - 288.0);
-                            return Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                Expanded(
-                                  child: Column(
-                                    children: <Widget>[
-                                      Expanded(
-                                          child: _buildPlutoGrid(
-                                              constraints.maxHeight - 64)),
-                                      _buildPaginationBar(),
-                                    ],
-                                  ),
-                                ),
-                                _buildStatusResizeHandle(inverted: true),
-                                SizedBox(
-                                  width: statusPanelWidth,
-                                  child: _buildObjectsStatusPanel(),
-                                ),
-                              ],
-                            );
-                          }
-                          return Column(
-                            children: <Widget>[
-                              Expanded(
-                                  child: _buildPlutoGrid(
-                                      constraints.maxHeight - 64)),
-                              _buildPaginationBar(),
-                            ],
+                          // Map off: the 3D side panel goes right of the table.
+                          // (own LayoutBuilder: the table is narrower while the 3D panel is open)
+                          return Objects3DSplit(
+                            side: _buildObjects3DSide(),
+                            child: LayoutBuilder(
+                              builder: (BuildContext context, BoxConstraints inner) =>
+                                  _buildTableOnlyBody(controller, inner),
+                            ),
                           );
                         }
                         return _buildSplitBody(constraints);
@@ -3349,6 +3426,43 @@ class _TabDashboardState extends State<TabDashboard>
           );
         },
       ),
+    );
+  }
+
+  Widget _buildTableOnlyBody(DashboardController controller, BoxConstraints constraints) {
+    // 지도 없는 모드: 객체 현황 패널이 열리면 우측에 병렬 배치
+    if (controller.isObjectsStatusOpen) {
+      final double statusPanelWidth =
+          _statusPanelWidthWithin(
+              constraints.maxWidth - 288.0);
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              children: <Widget>[
+                Expanded(
+                    child: _buildPlutoGrid(
+                        constraints.maxHeight - 64)),
+                _buildPaginationBar(),
+              ],
+            ),
+          ),
+          _buildStatusResizeHandle(inverted: true),
+          SizedBox(
+            width: statusPanelWidth,
+            child: _buildObjectsStatusPanel(),
+          ),
+        ],
+      );
+    }
+    return Column(
+      children: <Widget>[
+        Expanded(
+            child: _buildPlutoGrid(
+                constraints.maxHeight - 64)),
+        _buildPaginationBar(),
+      ],
     );
   }
 }

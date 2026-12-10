@@ -7,10 +7,12 @@ import 'package:get/get.dart';
 import 'package:ivis/model/object_model.dart';
 import 'package:ivis/viewmodel/controller/dashboard_controller.dart';
 import 'package:ivis/viewmodel/controller/dashboard_objects_status_controller.dart';
+import 'package:ivis/viewmodel/controller/dashboard_widgets_controller.dart';
 import 'package:ivis/viewmodel/controller/infra_controller.dart';
 import 'package:ivis/viewmodel/controller/object_controller.dart';
 import 'package:ivis/viewmodel/controller/user_controller.dart';
 import 'package:ivis/viewmodel/controller/vehicle_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   late DashboardController ctrl;
@@ -308,6 +310,105 @@ void main() {
   });
 
   // ─────────────────────────────────────────────
+  // 3D objects side panel state
+  // ─────────────────────────────────────────────
+  group('objects 3D panel', () {
+    test('closed by default', () {
+      expect(ctrl.isObjects3DOpen, isFalse);
+      expect(ctrl.objects3DDeviceId, isNull);
+    });
+
+    test('open sets type and device', () {
+      ctrl.openObjects3D(FmsEntityType.infra, deviceId: 133);
+
+      expect(ctrl.isObjects3DOpen, isTrue);
+      expect(ctrl.objects3DEntityType, FmsEntityType.infra);
+      expect(ctrl.objects3DDeviceId, 133);
+    });
+
+    test('open again switches device and stays open', () {
+      ctrl.openObjects3D(FmsEntityType.vehicle, deviceId: 60);
+
+      ctrl.openObjects3D(FmsEntityType.infra, deviceId: 133);
+
+      expect(ctrl.isObjects3DOpen, isTrue);
+      expect(ctrl.objects3DEntityType, FmsEntityType.infra);
+      expect(ctrl.objects3DDeviceId, 133);
+    });
+
+    test('toggle opens with current entity type and no device, toggles closed', () {
+      expect(ctrl.currentEntityType, FmsEntityType.vehicle);
+
+      ctrl.toggleObjects3D();
+      expect(ctrl.isObjects3DOpen, isTrue);
+      expect(ctrl.objects3DEntityType, FmsEntityType.vehicle);
+      expect(ctrl.objects3DDeviceId, isNull);
+
+      ctrl.toggleObjects3D();
+      expect(ctrl.isObjects3DOpen, isFalse);
+    });
+
+    test('toggle with the device selected on the map opens that device', () {
+      ctrl.toggleObjects3D(deviceId: 10);
+
+      expect(ctrl.isObjects3DOpen, isTrue);
+      expect(ctrl.objects3DEntityType, FmsEntityType.vehicle);
+      expect(ctrl.objects3DDeviceId, 10);
+    });
+
+    test('a device picked on the map while 3D is open: the panel shows it', () {
+      ctrl.openObjects3D(FmsEntityType.vehicle, deviceId: 10);
+
+      ctrl.showPickedDeviceIn3D(FmsEntityType.vehicle, 11);
+
+      expect(ctrl.isObjects3DOpen, isTrue);
+      expect(ctrl.objects3DEntityType, FmsEntityType.vehicle);
+      expect(ctrl.objects3DDeviceId, 11);
+    });
+
+    test('a device picked on the map while 3D is closed: 3D stays closed', () {
+      ctrl.showPickedDeviceIn3D(FmsEntityType.infra, 133);
+
+      expect(ctrl.isObjects3DOpen, isFalse);
+      expect(ctrl.objects3DDeviceId, isNull);
+    });
+
+    test('the device already shown is picked again: no rebuild', () {
+      ctrl.openObjects3D(FmsEntityType.infra, deviceId: 135);
+      int rebuilds = 0;
+      ctrl.addListener(() => rebuilds++);
+
+      ctrl.showPickedDeviceIn3D(FmsEntityType.infra, 135);
+
+      expect(rebuilds, 0);
+    });
+
+    test('close closes', () {
+      ctrl.openObjects3D(FmsEntityType.vehicle, deviceId: 60);
+
+      ctrl.closeObjects3D();
+
+      expect(ctrl.isObjects3DOpen, isFalse);
+    });
+
+    test('changeEntityType while open switches the panel type and clears the device', () async {
+      ctrl.openObjects3D(FmsEntityType.vehicle, deviceId: 60);
+
+      await ctrl.changeEntityType(FmsEntityType.infra);
+
+      expect(ctrl.isObjects3DOpen, isTrue);
+      expect(ctrl.objects3DEntityType, FmsEntityType.infra);
+      expect(ctrl.objects3DDeviceId, isNull);
+    });
+
+    test('changeEntityType while closed keeps the panel closed', () async {
+      await ctrl.changeEntityType(FmsEntityType.infra);
+
+      expect(ctrl.isObjects3DOpen, isFalse);
+    });
+  });
+
+  // ─────────────────────────────────────────────
   // enableMapView / disableMapView — 지도 뷰 토글
   // ─────────────────────────────────────────────
   group('mapView 토글', () {
@@ -531,6 +632,122 @@ void main() {
       // Assert
       expect(fields, contains('infra_id'));
       expect(fields, contains('msg_id'));
+    });
+  });
+
+  // ─────────────────────────────────────────────
+  // 설정 → 대시보드 관리: items the user switched off
+  // ─────────────────────────────────────────────
+  group('dashboard widget settings', () {
+    late DashboardWidgetsController widgets;
+
+    // A dashboard created after the settings were loaded (as in the app).
+    Future<void> recreate({List<String> hidden = const <String>[]}) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{'dashboardHiddenWidgets': hidden});
+      Get.delete<DashboardController>(force: true);
+      widgets = Get.put(DashboardWidgetsController());
+      await widgets.load();
+      ctrl = Get.put(DashboardController());
+    }
+
+    test('hiding the entity on screen switches the dashboard to the other one', () async {
+      await recreate();
+      expect(ctrl.currentEntityType, FmsEntityType.vehicle);
+
+      await widgets.setShown(DashboardWidget.vehicle, false);
+      await ctrl.widgetSettingsApplied;
+
+      expect(ctrl.currentEntityType, FmsEntityType.infra);
+    });
+
+    test('both entity buttons hidden: the dashboard stays on the type it shows', () async {
+      await recreate(hidden: <String>['infra']);
+      await widgets.setShown(DashboardWidget.vehicle, false);
+      await ctrl.widgetSettingsApplied;
+      expect(ctrl.currentEntityType, FmsEntityType.vehicle);
+
+      // only the infra button back: the dashboard follows the one button there is
+      await widgets.setShown(DashboardWidget.infra, true);
+      await ctrl.widgetSettingsApplied;
+      expect(ctrl.currentEntityType, FmsEntityType.infra);
+    });
+
+    test('created with both entity buttons hidden: starts on the vehicle', () async {
+      await recreate(hidden: <String>['vehicle', 'infra']);
+
+      expect(ctrl.currentEntityType, FmsEntityType.vehicle);
+    });
+
+    test('hiding the map turns the map and the full map off; showing it brings the map back', () async {
+      await recreate();
+      ctrl.enableFullMapMode();
+
+      await widgets.setShown(DashboardWidget.map, false);
+      await ctrl.widgetSettingsApplied;
+      expect(ctrl.isMapView, isFalse);
+      expect(ctrl.isFullMapMode, isFalse);
+
+      // while hidden the map cannot be opened
+      ctrl.enableMapView();
+      ctrl.enableFullMapMode();
+      expect(ctrl.isMapView, isFalse);
+      expect(ctrl.isFullMapMode, isFalse);
+
+      await widgets.setShown(DashboardWidget.map, true);
+      await ctrl.widgetSettingsApplied;
+      expect(ctrl.isMapView, isTrue);
+    });
+
+    test('hiding 3D closes the panel and nothing opens it', () async {
+      await recreate();
+      ctrl.openObjects3D(FmsEntityType.infra, deviceId: 133);
+
+      await widgets.setShown(DashboardWidget.objects3D, false);
+      await ctrl.widgetSettingsApplied;
+      expect(ctrl.isObjects3DOpen, isFalse);
+
+      ctrl.openObjects3D(FmsEntityType.infra, deviceId: 133);
+      ctrl.toggleObjects3D();
+      expect(ctrl.isObjects3DOpen, isFalse);
+    });
+
+    test('hiding 객체 현황 closes its panel', () async {
+      await recreate();
+      ctrl.toggleObjectsStatus();
+      expect(ctrl.isObjectsStatusOpen, isTrue);
+
+      await widgets.setShown(DashboardWidget.objectsStatus, false);
+      await ctrl.widgetSettingsApplied;
+
+      expect(ctrl.isObjectsStatusOpen, isFalse);
+    });
+
+    test('객체 현황 hidden: a table row click does not open it', () async {
+      await recreate(hidden: <String>['objectsStatus']);
+
+      ctrl.showObjectsStatusFromRow(<String, dynamic>{'vehicle_id': 1, 'number_of_objects': 0});
+
+      expect(ctrl.isObjectsStatusOpen, isFalse);
+    });
+
+    test('a change the dashboard state does not show still rebuilds the dashboard', () async {
+      await recreate();
+      int rebuilds = 0;
+      ctrl.addListener(() => rebuilds++);
+
+      await widgets.setShown(DashboardWidget.infra, false);
+      await ctrl.widgetSettingsApplied;
+
+      expect(rebuilds, greaterThan(0));
+      expect(ctrl.currentEntityType, FmsEntityType.vehicle);
+    });
+
+    test('created with the vehicle and the map hidden: starts on infra, without the map', () async {
+      await recreate(hidden: <String>['vehicle', 'map']);
+
+      expect(ctrl.currentEntityType, FmsEntityType.infra);
+      expect(ctrl.isMapView, isFalse);
+      expect(ctrl.isFullMapMode, isFalse);
     });
   });
 }

@@ -33,6 +33,7 @@ import 'package:ivis/viewmodel/controller/object_controller.dart';
 import 'package:ivis/viewmodel/controller/activity_charts_controller.dart';
 import 'package:ivis/viewmodel/controller/dashboard_controller.dart';
 import 'package:ivis/viewmodel/controller/dashboard_objects_status_controller.dart';
+import 'package:ivis/viewmodel/controller/dashboard_widgets_controller.dart';
 import 'package:ivis/viewmodel/controller/upload_controller.dart';
 import 'package:ivis/viewmodel/repository/base_repository.dart';
 import 'package:get/get.dart';
@@ -102,6 +103,8 @@ Future<void> main() async {
   final LocaleController localeController =
       Get.put(LocaleController(), permanent: true);
   await localeController.loadSavedLocale();
+  // 설정 → 대시보드 관리: loaded before the dashboard is created, so it starts as the user set it
+  await Get.put(DashboardWidgetsController(), permanent: true).load();
   Get.lazyPut<ObjectController>(() => ObjectController(), fenix: true);
   Get.lazyPut<DashboardController>(() => DashboardController(), fenix: true);
   Get.lazyPut<DashboardObjectsStatusController>(

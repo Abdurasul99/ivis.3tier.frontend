@@ -259,6 +259,35 @@ bool isValidUtmCoordinate(double easting, double northing) {
   return isValidUtmEasting(easting) && isValidUtmNorthing(northing);
 }
 
+/// Centre of items positioned in UTM zone 52N, converted to WGS84.
+/// Items with a missing or non-UTM coordinate are skipped; returns null when none is left.
+Wgs84Coordinate? utmCentroidWgs84<T>(
+  Iterable<T> items,
+  double? Function(T item) easting,
+  double? Function(T item) northing,
+) {
+  double sumEasting = 0.0;
+  double sumNorthing = 0.0;
+  int count = 0;
+  for (final T item in items) {
+    final double? e = easting(item);
+    final double? n = northing(item);
+    if (e == null || n == null || !isValidUtmCoordinate(e, n)) {
+      continue;
+    }
+    sumEasting += e;
+    sumNorthing += n;
+    count++;
+  }
+  if (count == 0) {
+    return null;
+  }
+  return convertUtmZone52NToWgs84(
+    eastingMeters: sumEasting / count,
+    northingMeters: sumNorthing / count,
+  );
+}
+
 bool validateStrictUtmPair({
   required double easting,
   required double northing,

@@ -14,12 +14,17 @@ import '../../model/infra_model.dart';
 import '../../model/object_model.dart';
 import '../../model/vehicle_model.dart';
 import '../../utils/geo_utils.dart' as geo;
+import '../../utils/map_entity_switch_camera.dart';
 import '../../viewmodel/controller/infra_controller.dart';
 import '../../viewmodel/controller/object_controller.dart';
 import '../../viewmodel/controller/vehicle_controller.dart';
 import '../../viewmodel/controller/dashboard_controller.dart';
+import '../../viewmodel/controller/dashboard_widgets_controller.dart';
 import '../../viewmodel/repository/device_registry_repository.dart';
 import '../../viewmodel/repository/map_repository.dart';
+import 'objects3d/objects3d_infra_sites.dart';
+import 'objects3d/objects3d_map_preview.dart';
+import 'objects3d/objects3d_view.dart' show preloadObjects3D;
 import 'vehicle_marker_overlay.dart';
 
 enum MapEntityType { vehicle, infra }
@@ -188,6 +193,11 @@ class _InfraSnapshot {
     required this.objectCount,
   });
 }
+
+/// Icon, filter and count bucket of an object type on the map. Codes outside the spec table
+/// (KIAPI already sends 7) count as 미확인 (0), not as the last spec type (5, 이륜차).
+int mapObjectTypeBucket(int objectType) =>
+    (objectType >= 0 && objectType <= 5) ? objectType : 0;
 
 Color getObjectTypeColor(int t) {
   switch (t) {
@@ -468,6 +478,16 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
   final Map<int, int> _evictedVehicleTsMs = <int, int>{};
   static const double _objectRelativeMaxAbsMeters = 20000.0;
   static const double _objectAbsoluteParentMaxDistanceMeters = 2000.0;
+  // Centre of each infra's detected objects (WGS84). Used as the infra marker position when
+  // the device registry has no coordinates for that infra, so the marker sits next to its
+  // own objects instead of the hard-coded fallback point in central Daegu.
+  final Map<int, LatLng> _infraObjectCenters = <int, LatLng>{};
+  // Last time (client clock) the centre of each infra was computed.
+  final Map<int, int> _infraObjectCenterMs = <int, int>{};
+  // Infras whose objects are being fetched for the centre right now.
+  final Set<int> _infraCenterFetchInFlight = <int>{};
+  // The device is stationary; refresh its estimated centre rarely so the marker stays still.
+  static const int _infraObjectCenterRefreshMs = 10 * 60 * 1000;
 
   int _lastMarkerRebuildMs = 0;
   // Web에서 100대 마커 빈번한 position 갱신 시 깜빡임 발생 (Google Maps JS marker setter)
@@ -508,6 +528,19 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
 
   bool _cameraFollows = false;
   bool _cameraFollowsInfra = false;
+  // Set on a 차량/인프라 switch when the selected device's position is not known yet: its first
+  // known position is zoomed in once (the follow afterwards only pans and keeps the zoom).
+  // Only for a short while, so a device coming online minutes later does not move the camera.
+  // The map opens on downtown Daegu (_initialCamera); the first statuses move it once to the
+  // device with the newest data, unless a device was picked or the view switched meanwhile.
+  static const int _startViewWindowMs = 20000;
+  bool _startViewDone = false;
+  int _mapCreatedMs = 0;
+  static const int _focusPendingMs = 10000;
+  int _focusPendingUntilMs = 0;
+  bool get _focusSelectedPending => DateTime.now().millisecondsSinceEpoch < _focusPendingUntilMs;
+  void _setFocusPending(bool on) =>
+      _focusPendingUntilMs = on ? DateTime.now().millisecondsSinceEpoch + _focusPendingMs : 0;
 
   // 오토팔로우 ON/OFF (외부에서 GlobalKey로 호출 가능)
   bool get isAutoFollowOn => _cameraFollows || _cameraFollowsInfra;
@@ -761,9 +794,21 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
     unawaited(_maybeUpdateGeocode(nowMs: nowMs));
   }
 
+  /// The vehicle / infra selected on the map (the 3D chip opens it).
+  int? get selectedVehicleId => _selectedVehicleId;
+  int? get selectedInfraId => _selectedInfraId;
+
   // 외부(tab_dashboard 등)에서 GlobalKey로 차량 선택 가능한 공개 메서드
   void selectVehicle(int vehicleId, {LatLng? focusPosition}) {
     _selectVehicle(vehicleId, focusPosition: focusPosition);
+    _showPickedIn3D(FmsEntityType.vehicle, vehicleId);
+  }
+
+  // A device picked by the user (list, table row): an open 3D panel switches to it. Automatic
+  // selections (the newest infra, a view switch) do not move the panel.
+  void _showPickedIn3D(FmsEntityType type, int id) {
+    if (!Get.isRegistered<DashboardController>()) return;
+    Get.find<DashboardController>().showPickedDeviceIn3D(type, id);
   }
 
   void _selectVehicle(
@@ -775,6 +820,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
       return;
     }
 
+    _setFocusPending(false); // an explicit selection replaces a pending zoom
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final bool live = followLive ?? _isVehicleOnline(vehicleId, nowMs: nowMs);
     final bool changed = _selectedVehicleId != vehicleId;
@@ -894,29 +940,40 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
       _infraMarkerPos = null;
       _infraSnapshots = <int, _InfraSnapshot>{};
     });
+    // The selected device is zoomed in as if clicked in the list (the infra position was just
+    // cleared above, so it is looked up again instead of read from _infraMarkerPos).
+    _startViewDone = true; // the switch places the camera itself
     if (wanted == MapEntityType.infra) {
       _cameraFollowsInfra = true;
       _buildInfraMarkers();
-      if (_selectedInfraId != null && _infraMarkerPos != null) {
-        _moveCameraTo(_infraMarkerPos!, zoom: 16.9);
+      final int? infraId = _selectedInfraId;
+      final LatLng? pos = infraId == null ? null : _knownInfraPosition(infraId);
+      final EntitySwitchCameraAction action = entitySwitchCameraAction(
+          toInfra: true, hasSelection: infraId != null, positionKnown: pos != null);
+      _setFocusPending(action.focusWhenKnown);
+      if (action == EntitySwitchCameraAction.focusSelected) {
+        _moveCameraTo(pos!, zoom: 16.9);
       } else {
         _fitAllInfraMarkersInView();
       }
-      _maybeFollowSelectedInfra();
     } else {
       _forceRebuildMarkers();
-      if (_selectedVehicleId != null) {
-        final LatLng? pos = _resolvedVehiclePosition(_selectedVehicleId!);
-        if (pos != null) {
-          _moveCameraTo(pos, zoom: 16.6);
-        }
+      final int? vehicleId = _selectedVehicleId;
+      final LatLng? pos = vehicleId == null ? null : _resolvedVehiclePosition(vehicleId);
+      final EntitySwitchCameraAction action = entitySwitchCameraAction(
+          toInfra: false, hasSelection: vehicleId != null, positionKnown: pos != null);
+      _setFocusPending(action.focusWhenKnown);
+      // like a click in the list: zoom in, follow it while it is online; nothing selected: the
+      // camera stays (the start view is downtown Daegu, where no device is)
+      if (action == EntitySwitchCameraAction.focusSelected) {
+        _selectVehicle(vehicleId!, focusPosition: pos);
       }
     }
     _pollStatusData();
   }
 
   bool _isObjectTypeVisible(int objectType) {
-    final int safeType = objectType.clamp(0, 5);
+    final int safeType = mapObjectTypeBucket(objectType);
     return _visibleObjectTypes.contains(safeType);
   }
 
@@ -1012,7 +1069,15 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
       return;
     }
 
-    final LatLng target = _preferredCameraTarget();
+    // Back on the selected device: the camera centre already holds the tracking-panel shift, so
+    // moving there again shifted the map once more on every size change.
+    final int? vehicleId = _selectedVehicleId;
+    final LatLng target = mapViewportRefreshTarget<LatLng>(
+      vehicleView: _entityType == MapEntityType.vehicle,
+      selectedVehicle: vehicleId == null ? null : _resolvedVehiclePosition(vehicleId),
+      selectedInfra: _selectedInfraId == null ? null : _infraMarkerPos,
+      cameraTarget: _preferredCameraTarget(),
+    );
     final double zoom = _currentMapZoom.clamp(_minCameraZoom, _maxCameraZoom);
 
     _moveCameraTo(target, zoom: zoom);
@@ -1052,6 +1117,171 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
   // 추적 패널 표시 여부 — tab_dashboard 등 외부에서 구독 가능
   final ValueNotifier<bool> trackingPanelActive = ValueNotifier<bool>(false);
 
+  // ── 3D objects from the map: preview on hover, side panel on click ─────────
+  Objects3DPin? _preview3dPin; // last hovered device: the preview stays mounted, only hidden
+  bool _preview3dShown = false;
+  bool _preview3dHovered = false; // the pointer is on the preview itself
+  bool _preloaded3d = false;
+  Timer? _preview3dHideTimer;
+
+  // The 3D side panel right of the map is open (state in DashboardController).
+  bool get _objects3DPanelOpen =>
+      Get.isRegistered<DashboardController>() && Get.find<DashboardController>().isObjects3DOpen;
+
+  // 3D switched off in 설정 → 대시보드 관리: no preview, no panel, no preloading.
+  bool get _objects3DEnabled =>
+      !Get.isRegistered<DashboardController>() ||
+      Get.find<DashboardController>().isWidgetShown(DashboardWidget.objects3D);
+
+  void _onPin3dHover(Objects3DPin? pin) {
+    if (_disposed || !mounted) return;
+    if (pin == null) {
+      _schedulePreview3dHide();
+      return;
+    }
+    // one 3D view on screen at a time: no preview while the side panel is open
+    if (_objects3DPanelOpen || !_objects3DEnabled) return;
+    _preview3dHideTimer?.cancel();
+    if (_preview3dShown && pin.sameDevice(_preview3dPin)) return;
+    setState(() {
+      _preview3dPin = pin;
+      _preview3dShown = true;
+    });
+  }
+
+  // a short delay lets the pointer move from the marker onto the preview without a flicker
+  void _schedulePreview3dHide() {
+    _preview3dHideTimer?.cancel();
+    _preview3dHideTimer = Timer(const Duration(milliseconds: 260), () {
+      if (_disposed || !mounted || _preview3dHovered || !_preview3dShown) return;
+      setState(() => _preview3dShown = false);
+    });
+  }
+
+  void _onPreview3dHover(bool inside) {
+    _preview3dHovered = inside;
+    if (inside) {
+      _preview3dHideTimer?.cancel();
+    } else {
+      _schedulePreview3dHide();
+    }
+  }
+
+  /// The hover preview; removed while the 3D side panel is open (its WebGL view is released),
+  /// so there is only one 3D view on screen.
+  Widget _buildPreview3dLayer() {
+    Widget layer() {
+      final Objects3DPin? pin = _livePreview3dPin();
+      return Objects3DPreviewLayer(
+        pin: pin,
+        visible: _preview3dShown,
+        camera: _overlayCamera,
+        onHoverChanged: _onPreview3dHover,
+        onOpen: (Objects3DPin pin) => unawaited(_openObjects3D(pin)),
+        others: pin == null ? const <LatLng>[] : _otherMarkerPositions(pin),
+      );
+    }
+    if (!Get.isRegistered<DashboardController>()) return layer();
+    return GetBuilder<DashboardController>(
+      builder: (DashboardController c) =>
+          c.isObjects3DOpen || !c.isWidgetShown(DashboardWidget.objects3D) ? const SizedBox.shrink() : layer(),
+    );
+  }
+
+  /// Every device marker except [pin]'s: Google-drawn ones (infra, offline vehicles) and the live
+  /// vehicles of the overlay. The hover preview keeps clear of them.
+  List<LatLng> _otherMarkerPositions(Objects3DPin pin) {
+    final List<LatLng> out = <LatLng>[
+      for (final Objects3DPin p in _objects3dPins())
+        if (!p.sameDevice(pin)) p.position,
+    ];
+    if (_useVehicleOverlay) {
+      for (final OverlayVehicle v in _buildOverlayVehicles()) {
+        if (pin.entityType == FmsEntityType.vehicle && v.id == pin.id) continue;
+        out.add(v.position);
+      }
+    }
+    return out;
+  }
+
+  // A marker click opens the 3D side panel right of the map, or switches it to this device.
+  Future<void> _openObjects3D(Objects3DPin pin) async {
+    if (_disposed || !mounted || !Get.isRegistered<DashboardController>()) return;
+    _preview3dHideTimer?.cancel();
+    setState(() {
+      _preview3dShown = false;
+      _preview3dHovered = false;
+    });
+    Get.find<DashboardController>().openObjects3D(pin.entityType, deviceId: pin.id);
+  }
+
+  /// The previewed device where it is now (a vehicle moves; the preview follows its marker).
+  Objects3DPin? _livePreview3dPin() {
+    final Objects3DPin? pin = _preview3dPin;
+    if (pin == null || pin.entityType != FmsEntityType.vehicle) return pin;
+    final VehicleTrackingData? t = _tracked[pin.id];
+    final LatLng? now = t?.displayPosition ?? t?.targetPosition;
+    return now == null ? pin : Objects3DPin(pin.entityType, pin.id, now);
+  }
+
+  /// Hover and click targets over the markers that Google Maps draws itself: every infra (live
+  /// or registered) and the vehicles without live data. Live vehicles hover through the overlay.
+  List<Objects3DPin> _objects3dPins() {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final List<Objects3DPin> pins = <Objects3DPin>[];
+    for (final MapEntry<int, _InfraSnapshot> e in _infraSnapshots.entries) {
+      pins.add(Objects3DPin(FmsEntityType.infra, e.key, e.value.position));
+    }
+    for (final Map<String, dynamic> reg in _offlineInfras) {
+      final int? iid = _deviceIdOrNull(reg['device_id']);
+      if (iid == null || _infraSnapshots.containsKey(iid)) continue;
+      pins.add(Objects3DPin(FmsEntityType.infra, iid, _resolveInfraPosition(iid)));
+    }
+    final Set<int> vehicles = <int>{};
+    for (final Map<String, dynamic> reg in _offlineVehicles) {
+      final int? vid = _deviceIdOrNull(reg['device_id']);
+      if (vid == null || _isVehicleOnline(vid, nowMs: now) || !vehicles.add(vid)) continue;
+      final LatLng? raw = _resolvedVehiclePosition(vid, nowMs: now);
+      if (raw == null) continue;
+      pins.add(Objects3DPin(FmsEntityType.vehicle, vid, _avoidStationOverlap(raw, vid)));
+    }
+    if (_entityType == MapEntityType.vehicle) {
+      // vehicles with old data and no registry entry (markers of the vehicle view only)
+      for (final int vid in _tracked.keys) {
+        if (_isVehicleOnline(vid, nowMs: now) || _registryVehicleById(vid) != null || !vehicles.add(vid)) continue;
+        final LatLng? raw = _trackedVehiclePosition(vid);
+        if (raw == null) continue;
+        pins.add(Objects3DPin(FmsEntityType.vehicle, vid, _avoidStationOverlap(raw, vid)));
+      }
+    }
+    return pins;
+  }
+
+  /// Once the map is up: the 3D module, the object models and the map tiles around the infras
+  /// and vehicles are fetched in the background, so the first preview shows the map at once.
+  void _preloadObjects3D() {
+    if (_preloaded3d || _disposed || !mounted || !_objects3DEnabled) return;
+    _preloaded3d = true;
+    final List<Map<String, double>> points = <Map<String, double>>[];
+    final Set<String> seen = <String>{};
+    for (final Objects3DPin pin in _objects3dPins()) {
+      _addUtmPoint(points, seen, pin.position);
+    }
+    for (final OverlayVehicle v in _buildOverlayVehicles()) {
+      _addUtmPoint(points, seen, v.position);
+    }
+    unawaited(preloadObjects3D(points.take(24).toList()));
+  }
+
+  static void _addUtmPoint(List<Map<String, double>> points, Set<String> seen, LatLng p) {
+    if (!geo.isValidLatLng(p.latitude, p.longitude)) return;
+    final geo.Utm52NCoordinate u =
+        geo.convertWgs84ToUtmZone52N(latitudeDegrees: p.latitude, longitudeDegrees: p.longitude);
+    // one point per 250 m square is enough (the tiles are 250 m)
+    if (!seen.add('${(u.eastingMeters / 250).floor()}_${(u.northingMeters / 250).floor()}')) return;
+    points.add(<String, double>{'e': u.eastingMeters, 'n': u.northingMeters});
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -1063,6 +1293,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
     _infraBlinkTimer?.cancel();
     _interpTimer?.cancel();
     _mapViewportRefreshTimer?.cancel();
+    _preview3dHideTimer?.cancel();
     _mapController = null;
     super.dispose();
   }
@@ -1220,6 +1451,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
           _fetchVehicleStatusFromDb(),
           _fetchInfraStatusFromDb(),
         ]);
+        _maybeApplyStartView();
       } finally {
         _vehiclePollInFlight = false;
       }
@@ -1239,9 +1471,42 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
           _fetchVehicleStatusFromDb(),
           _fetchInfraStatusFromDb(),
         ]);
+        _maybeApplyStartView();
       } finally {
         _infraPollInFlight = false;
       }
+    }
+  }
+
+  /// Once, after the first statuses: the camera goes to the vehicle with the newest data (vehicle
+  /// view, nothing selected) or zooms in on the infra the poll selected (infra view). Skipped when
+  /// a device was picked, the view was switched or the map has been open for a while.
+  void _maybeApplyStartView() {
+    if (_startViewDone || _disposed || !mounted || _mapController == null || _mapCreatedMs == 0) return;
+    if (DateTime.now().millisecondsSinceEpoch - _mapCreatedMs > _startViewWindowMs) {
+      _startViewDone = true;
+      return;
+    }
+    if (_entityType == MapEntityType.vehicle) {
+      if (_selectedVehicleId != null) {
+        _startViewDone = true;
+        return;
+      }
+      final LatLng? newest = newestDevicePosition<LatLng>(<({LatLng? position, int? tsMs})>[
+        for (final MapEntry<int, VehicleTrackingData> e in _tracked.entries)
+          (
+            position: _trackedVehiclePosition(e.key),
+            tsMs: e.value.vehicleInfo?.timeStampMs ?? (e.value.lastPacketMs > 0 ? e.value.lastPacketMs : null),
+          ),
+      ]);
+      if (newest == null) return; // no vehicle data yet: the next poll tries again
+      _startViewDone = true;
+      _moveCameraTo(newest, zoom: _initialCamera.zoom);
+    } else {
+      final LatLng? infraPos = _infraMarkerPos;
+      if (_selectedInfraId == null || infraPos == null) return;
+      _startViewDone = true;
+      _moveCameraTo(infraPos, zoom: 16.9);
     }
   }
 
@@ -1816,6 +2081,12 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
         }
       }
 
+      // Learn where unregistered infras are before their markers are placed.
+      await _refreshInfraObjectCenters(latestPerInfra, nowMs: nowMs);
+      if (_disposed || !mounted) {
+        return;
+      }
+
       final Map<int, _InfraSnapshot> nextInfraSnapshots =
           <int, _InfraSnapshot>{};
       for (final MapEntry<int, Map<String, dynamic>> entry
@@ -1927,6 +2198,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
           preferredMsgSeq: selectedMsgSeq,
         );
       }
+      _maybeRememberInfraObjectCenter(infraId, objects, nowMs: nowMs);
 
       final LatLng infraPos = _resolveInfraPosition(infraId);
       final InfraInfo selectedInfo = InfraInfo(
@@ -2067,19 +2339,136 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
   }
 
   /// 인프라 위치 결정: device_registry 좌표 사용 (RSU는 고정 설치물)
+  /// The infra's real position (registered, estimated, or the centre of its objects); null when
+  /// only the fallback position would be left.
+  LatLng? _knownInfraPosition(int infraId) =>
+      _registryInfraPosition(infraId) ??
+      _estimatedInfraPosition(infraId) ??
+      _infraObjectCenters[infraId];
+
   LatLng _resolveInfraPosition(int infraId) {
     // device_registry 등록 위치 사용
-    final Map<String, dynamic>? regEntry = _registryInfraById(infraId);
-    if (regEntry != null) {
-      final double? lat =
-          double.tryParse(regEntry['location_lat']?.toString() ?? '');
-      final double? lng =
-          double.tryParse(regEntry['location_lng']?.toString() ?? '');
-      if (lat != null && lng != null && geo.isValidLatLng(lat, lng)) {
-        return LatLng(lat, lng);
-      }
+    final LatLng? registered = _registryInfraPosition(infraId);
+    if (registered != null) {
+      return registered;
+    }
+    // A KIAPI infra without a registered location stands at its estimated site (the same place
+    // as in the 3D view).
+    final LatLng? estimated = _estimatedInfraPosition(infraId);
+    if (estimated != null) {
+      return estimated;
+    }
+    // No known site: place the marker at the centre of its own objects.
+    final LatLng? objectCenter = _infraObjectCenters[infraId];
+    if (objectCenter != null) {
+      return objectCenter;
     }
     return _fallbackInfraPosition(infraId);
+  }
+
+  /// Estimated site of [infraId] (objects3d_infra_sites.dart); null when it has none or when
+  /// its objects lie far from it (a simulator reusing the id somewhere else).
+  LatLng? _estimatedInfraPosition(int infraId) {
+    if (!kObjects3DInfraSites.containsKey(infraId)) {
+      return null;
+    }
+    final LatLng? centre = _infraObjectCenters[infraId];
+    final geo.Utm52NCoordinate? centreUtm = centre == null
+        ? null
+        : geo.convertWgs84ToUtmZone52N(
+            latitudeDegrees: centre.latitude, longitudeDegrees: centre.longitude);
+    final Objects3DInfraSite? site = objects3DInfraSiteFor(infraId,
+        objectsE: centreUtm?.eastingMeters, objectsN: centreUtm?.northingMeters);
+    if (site == null) {
+      return null;
+    }
+    final geo.Wgs84Coordinate w = geo.convertUtmZone52NToWgs84(
+        eastingMeters: site.easting, northingMeters: site.northing);
+    return LatLng(w.latitudeDegrees, w.longitudeDegrees);
+  }
+
+  LatLng? _registryInfraPosition(int infraId) {
+    final Map<String, dynamic>? regEntry = _registryInfraById(infraId);
+    if (regEntry == null) {
+      return null;
+    }
+    final double? lat =
+        double.tryParse(regEntry['location_lat']?.toString() ?? '');
+    final double? lng =
+        double.tryParse(regEntry['location_lng']?.toString() ?? '');
+    if (lat != null && lng != null && geo.isValidLatLng(lat, lng)) {
+      return LatLng(lat, lng);
+    }
+    return null;
+  }
+
+  /// Stores the centre of [objects] for [infraId] when it has none yet or the last one
+  /// is older than [_infraObjectCenterRefreshMs]. Objects without UTM positions are ignored.
+  void _maybeRememberInfraObjectCenter(
+    int infraId,
+    List<DetectedObject> objects, {
+    required int nowMs,
+  }) {
+    final int? lastMs = _infraObjectCenterMs[infraId];
+    if (_infraObjectCenters.containsKey(infraId) &&
+        lastMs != null &&
+        nowMs - lastMs < _infraObjectCenterRefreshMs) {
+      return;
+    }
+    final geo.Wgs84Coordinate? center = geo.utmCentroidWgs84<DetectedObject>(
+      objects,
+      (DetectedObject o) => o.positionX,
+      (DetectedObject o) => o.positionY,
+    );
+    if (center == null) {
+      return;
+    }
+    _infraObjectCenters[infraId] =
+        LatLng(center.latitudeDegrees, center.longitudeDegrees);
+    _infraObjectCenterMs[infraId] = nowMs;
+  }
+
+  /// For infras without a registered location, fetches their objects once (and again after
+  /// [_infraObjectCenterRefreshMs]) to learn where they are. Infras sending no objects are skipped.
+  Future<void> _refreshInfraObjectCenters(
+    Map<int, Map<String, dynamic>> latestPerInfra, {
+    required int nowMs,
+  }) async {
+    final List<int> toFetch = <int>[];
+    for (final MapEntry<int, Map<String, dynamic>> entry
+        in latestPerInfra.entries) {
+      final int infraId = entry.key;
+      if (_registryInfraPosition(infraId) != null ||
+          _infraCenterFetchInFlight.contains(infraId)) {
+        continue;
+      }
+      final int tsMs = _parseInt(entry.value['time_stamp_ms']) ??
+          _parseInt(entry.value['timeStampMs']) ??
+          0;
+      final int objectCount = _parseInt(entry.value['number_of_objects']) ?? 0;
+      if (objectCount <= 0 || !_isInfraStatusFresh(tsMs, nowMs: nowMs)) {
+        continue;
+      }
+      final int? lastMs = _infraObjectCenterMs[infraId];
+      if (lastMs != null && nowMs - lastMs < _infraObjectCenterRefreshMs) {
+        continue;
+      }
+      toFetch.add(infraId);
+    }
+    if (toFetch.isEmpty) {
+      return;
+    }
+    _infraCenterFetchInFlight.addAll(toFetch);
+    try {
+      final List<List<DetectedObject>> results = await Future.wait(
+        toFetch.map(_fetchDetectedObjectsByInfraId),
+      );
+      for (int i = 0; i < toFetch.length; i++) {
+        _maybeRememberInfraObjectCenter(toFetch[i], results[i], nowMs: nowMs);
+      }
+    } finally {
+      _infraCenterFetchInFlight.removeAll(toFetch);
+    }
   }
 
   String _infraName(int infraId) {
@@ -2115,18 +2504,6 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
       ids.add(_selectedInfraId!);
     }
     return ids;
-  }
-
-  String _infraLocationLabel(int infraId) {
-    final Map<String, dynamic>? regEntry = _registryInfraById(infraId);
-    final String location = regEntry?['location_address']?.toString().trim() ??
-        regEntry?['home_station']?.toString().trim() ??
-        '';
-    if (location.isNotEmpty && location != '-') {
-      // Station names are data; t() shows the romanized form
-      return t(location);
-    }
-    return t('위치 정보 없음');
   }
 
   LatLng _convertRawToLatLng(double rawX, double rawY) {
@@ -2854,15 +3231,9 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
             rotation: 0,
             flat: true,
             zIndex: isSel ? 1000.0 : 900.0,
-            infoWindow: InfoWindow(
-              title: _vehicleName(vid),
-              snippet: _vehicleLocationLabel(vid),
-            ),
-            onTap: () => _selectVehicle(
-              vid,
-              focusPosition: pos,
-              followLive: true,
-            ),
+            infoWindow: InfoWindow.noText,
+            onTap: () => unawaited(_openObjects3D(
+                Objects3DPin(FmsEntityType.vehicle, vid, pos))),
           );
         }
         final Marker freshMarker = resolvedMarker;
@@ -2928,15 +3299,9 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
         icon: isSelected ? selectedOfflineIcon : offlineIcon,
         anchor: const Offset(0.5, 0.5),
         zIndexInt: isSelected ? 860 : 200,
-        infoWindow: InfoWindow(
-          title: _vehicleName(vid),
-          snippet: _vehicleLocationLabel(vid),
-        ),
-        onTap: () => _selectVehicle(
-          vid,
-          focusPosition: markerPosition,
-          followLive: false,
-        ),
+        infoWindow: InfoWindow.noText,
+        onTap: () => unawaited(_openObjects3D(
+            Objects3DPin(FmsEntityType.vehicle, vid, markerPosition))),
       ));
     }
 
@@ -2954,15 +3319,9 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
         icon: isSelected ? selectedOfflineIcon : offlineIcon,
         anchor: const Offset(0.5, 0.5),
         zIndexInt: isSelected ? 855 : 190,
-        infoWindow: InfoWindow(
-          title: _vehicleName(vid),
-          snippet: _vehicleLocationLabel(vid),
-        ),
-        onTap: () => _selectVehicle(
-          vid,
-          focusPosition: markerPosition,
-          followLive: false,
-        ),
+        infoWindow: InfoWindow.noText,
+        onTap: () => unawaited(_openObjects3D(
+            Objects3DPin(FmsEntityType.vehicle, vid, markerPosition))),
       ));
     }
 
@@ -2983,10 +3342,9 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
           icon: liveInfraIcon,
           anchor: const Offset(0.5, 0.5),
           zIndexInt: 600,
-          infoWindow: InfoWindow(
-            title: _infraName(infraId),
-            snippet: _infraLocationLabel(infraId),
-          ),
+          infoWindow: InfoWindow.noText,
+          onTap: () => unawaited(_openObjects3D(
+              Objects3DPin(FmsEntityType.infra, infraId, snapshot.position))),
         ));
       }
 
@@ -3000,10 +3358,9 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
           icon: offlineInfraMarkerIcon,
           anchor: const Offset(0.5, 0.5),
           zIndexInt: 400,
-          infoWindow: InfoWindow(
-            title: _infraName(iid),
-            snippet: _infraLocationLabel(iid),
-          ),
+          infoWindow: InfoWindow.noText,
+          onTap: () => unawaited(_openObjects3D(
+              Objects3DPin(FmsEntityType.infra, iid, markerPosition))),
         ));
       }
     }
@@ -3052,25 +3409,9 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
           icon: isSelected ? selectedInfraIcon : liveInfraIcon,
           anchor: const Offset(0.5, 0.5),
           zIndexInt: isSelected ? 900 : 850,
-          infoWindow: InfoWindow(
-            title: _infraName(infraId),
-            snippet: _infraLocationLabel(infraId),
-          ),
-          onTap: () {
-            if (!mounted || _disposed) return;
-            setState(() {
-              _selectedInfraId = infraId;
-              _infraInfo = snapshot.info;
-              _infraMarkerPos = snapshot.position;
-              _infraObjects = <DetectedObject>[];
-              _cameraFollows = false;
-              _cameraFollowsInfra = true;
-            });
-            _buildInfraMarkers();
-            _moveCameraTo(snapshot.position, zoom: 16.9);
-            _maybeFollowSelectedInfra();
-            unawaited(_pollStatusData());
-          },
+          infoWindow: InfoWindow.noText,
+          onTap: () => unawaited(_openObjects3D(
+              Objects3DPin(FmsEntityType.infra, infraId, snapshot.position))),
         ),
       );
     }
@@ -3130,25 +3471,9 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
         icon: isSelected ? selectedOfflineInfraIcon : offlineInfraIcon,
         anchor: const Offset(0.5, 0.5),
         zIndexInt: isSelected ? 860 : 200,
-        infoWindow: InfoWindow(
-          title: _infraName(iid),
-          snippet: _infraLocationLabel(iid),
-        ),
-        onTap: () {
-          if (!mounted || _disposed) return;
-          setState(() {
-            _selectedInfraId = iid;
-            _infraInfo = null;
-            _infraMarkerPos = markerPosition;
-            _infraObjects = <DetectedObject>[];
-            _cameraFollows = false;
-            _cameraFollowsInfra = true;
-          });
-          _buildInfraMarkers();
-          _moveCameraTo(markerPosition, zoom: 16.9);
-          _maybeFollowSelectedInfra();
-          unawaited(_pollStatusData());
-        },
+        infoWindow: InfoWindow.noText,
+        onTap: () => unawaited(_openObjects3D(
+            Objects3DPin(FmsEntityType.infra, iid, markerPosition))),
       ));
     }
 
@@ -3171,7 +3496,9 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
           icon: vehicleOfflineIcon,
           anchor: const Offset(0.5, 0.5),
           zIndexInt: 200,
-          infoWindow: InfoWindow(title: _vehicleName(vid)),
+          infoWindow: InfoWindow.noText,
+          onTap: () => unawaited(_openObjects3D(
+              Objects3DPin(FmsEntityType.vehicle, vid, markerPosition))),
         ));
       }
     }
@@ -3201,7 +3528,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
   }
 
   BitmapDescriptor _objectIconFor(int objectType) {
-    final int safeType = objectType.clamp(0, 5);
+    final int safeType = mapObjectTypeBucket(objectType);
     return _objectIcons[safeType] ??
         _objectIcons[0] ??
         BitmapDescriptor.defaultMarkerWithHue(getObjectTypeHue(objectType));
@@ -5016,6 +5343,8 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
 
                                       _mapController = ctrl;
                                       _mapReady = true;
+                                      _mapCreatedMs = DateTime.now().millisecondsSinceEpoch;
+                                      Future<void>.delayed(const Duration(seconds: 2), _preloadObjects3D);
                                       // 오버레이 카메라 초기값 (initialCamera 로부터)
                                       _updateOverlayCamera(
                                         target: _initialCamera.target,
@@ -5090,14 +5419,30 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
                                   child: VehicleMarkerOverlay(
                                     vehicles: _buildOverlayVehicles(),
                                     cameraSnapshot: _overlayCamera,
+                                    // click: the 3D side panel (replaces the selection, user 2026-12-03)
                                     onVehicleTap: (int vid, LatLng pos) {
-                                      _selectVehicle(
-                                        vid,
-                                        focusPosition: pos,
-                                        followLive: true,
-                                      );
+                                      unawaited(_openObjects3D(
+                                          Objects3DPin(FmsEntityType.vehicle, vid, pos)));
+                                    },
+                                    onVehicleHover: (int? vid, LatLng? pos) {
+                                      _onPin3dHover(vid == null || pos == null
+                                          ? null
+                                          : Objects3DPin(FmsEntityType.vehicle, vid, pos));
                                     },
                                   ),
+                                ),
+                              ),
+                            ),
+                          // 3D: hover/click targets over the markers Google Maps draws
+                          if (_mapMounted)
+                            Positioned.fill(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: Objects3DPinLayer(
+                                  pins: _objects3dPins(),
+                                  camera: _overlayCamera,
+                                  onHover: _onPin3dHover,
+                                  onTap: (Objects3DPin pin) => unawaited(_openObjects3D(pin)),
                                 ),
                               ),
                             ),
@@ -5202,6 +5547,10 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
                                 ),
                               ),
                             ),
+                          if (_mapMounted)
+                            Positioned.fill(
+                              child: _buildPreview3dLayer(),
+                            ),
                         ],
                       );
                     },
@@ -5217,10 +5566,19 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
   }
 
   void _maybeFollowSelectedVehicle() {
-    if (!_cameraFollows) return;
     if (_mapController == null) return;
     if (_entityType != MapEntityType.vehicle) return;
     if (_selectedVehicleId == null) return;
+    // after a 차량/인프라 switch: zoom in once when the selected vehicle's position arrives
+    if (_focusSelectedPending) {
+      final LatLng? pending = _resolvedVehiclePosition(_selectedVehicleId!);
+      if (pending != null) {
+        _setFocusPending(false);
+        _selectVehicle(_selectedVehicleId!, focusPosition: pending);
+        return;
+      }
+    }
+    if (!_cameraFollows) return;
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
     if (!_isVehicleOnline(_selectedVehicleId!, nowMs: nowMs)) return;
 
@@ -5239,7 +5597,6 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
   }
 
   void _maybeFollowSelectedInfra() {
-    if (!_cameraFollowsInfra) return;
     if (_mapController == null) return;
     if (_entityType != MapEntityType.infra) return;
 
@@ -5248,6 +5605,14 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
     if (!geo.isValidLatLng(position.latitude, position.longitude)) return;
 
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
+    // after a 차량/인프라 switch: zoom in once on the infra selected meanwhile
+    if (_focusSelectedPending && _selectedInfraId != null) {
+      _setFocusPending(false);
+      _lastInfraFollowMs = nowMs;
+      _moveCameraTo(position, zoom: 16.9);
+      return;
+    }
+    if (!_cameraFollowsInfra) return;
     if (nowMs - _lastInfraFollowMs < _followCameraThrottleMs) return;
     _lastInfraFollowMs = nowMs;
     // 팔로우는 위치만 따라간다. zoom 은 사용자가 고른 값을 유지.
@@ -5503,13 +5868,14 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
         }
 
         return InkWell(
+          // the selected vehicle too: a click zooms in on it again (as in the infra list)
           onTap: () {
-            if (sel) return;
             _selectVehicle(
               vid,
               focusPosition: targetPosition,
               followLive: live,
             );
+            _showPickedIn3D(FmsEntityType.vehicle, vid);
           },
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -5622,10 +5988,12 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
               _infraObjects = <DetectedObject>[];
               _cameraFollows = false;
               _cameraFollowsInfra = true;
+              _focusPendingUntilMs = 0; // the click zooms itself
             });
             _buildInfraMarkers();
             _moveCameraTo(targetPosition, zoom: 16.0);
             _maybeFollowSelectedInfra();
+            _showPickedIn3D(FmsEntityType.infra, infraId);
             unawaited(_pollStatusData());
           },
           child: Container(
@@ -5801,7 +6169,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
   Map<int, int> _countObjectTypes(List<DetectedObject> objects) {
     final Map<int, int> counts = <int, int>{};
     for (final DetectedObject object in objects) {
-      final int type = (object.objectType ?? 0).clamp(0, 5);
+      final int type = mapObjectTypeBucket(object.objectType ?? 0);
       counts[type] = (counts[type] ?? 0) + 1;
     }
     return counts;

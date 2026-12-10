@@ -9,6 +9,7 @@ import '../../model/infra_model.dart';
 import '../../model/object_model.dart';
 import '../../model/vehicle_model.dart';
 import 'dashboard_objects_status_controller.dart';
+import 'dashboard_widgets_controller.dart';
 import 'helper/dashboard_fields_helper.dart';
 import 'helper/dashboard_format_helper.dart';
 import 'infra_controller.dart';
@@ -40,6 +41,10 @@ class DashboardController extends GetxController {
   bool firstDataArrived = false;
   bool isExporting = false;
   bool isFullMapMode = false;
+  // 3D objects side panel (right of the map). Device null = latest device of the type.
+  bool isObjects3DOpen = false;
+  FmsEntityType objects3DEntityType = FmsEntityType.vehicle;
+  int? objects3DDeviceId;
   // True while the last history request failed: the rows on screen are the
   // previous ones, so the view must say so instead of passing them as fresh.
   bool historyLoadFailed = false;
@@ -163,8 +168,11 @@ class DashboardController extends GetxController {
   void changeObjectsStatusPage(int page) =>
       _statusCtrl.changeObjectsStatusPage(page);
   void refreshObjectsStatus() => _statusCtrl.refreshObjectsStatus();
-  void showObjectsStatusFromRow(Map<String, dynamic> row) =>
-      unawaited(_statusCtrl.showObjectsStatusFromRow(row));
+  void showObjectsStatusFromRow(Map<String, dynamic> row) {
+    // switched off in 설정 → 대시보드 관리: a row click does not open the panel
+    if (!isWidgetShown(DashboardWidget.objectsStatus)) return;
+    unawaited(_statusCtrl.showObjectsStatusFromRow(row));
+  }
   List<DetectedObject> parseDetectedObjectsFromRaw(dynamic rawValue) =>
       _statusCtrl.parseDetectedObjectsFromRaw(rawValue);
   List<DetectedObject> normalizeObjectsForRow(
@@ -221,13 +229,84 @@ class DashboardController extends GetxController {
     allInfraFields = _getFieldsForEntity(FmsEntityType.infra);
     visibleVehicleFields = Set<String>.from(allVehicleFields);
     visibleInfraFields = Set<String>.from(allInfraFields);
+    _listenToWidgetSettings();
     _rebuildCachedFields();
   }
 
   @override
   void onClose() {
     _autoUpdateTimer?.cancel();
+    _widgetsListenerDisposer?.call();
     super.onClose();
+  }
+
+  // ── 설정 → 대시보드 관리: toolbar items the user switched off ──
+  DashboardWidgetsController? get _widgets =>
+      Get.isRegistered<DashboardWidgetsController>() ? Get.find<DashboardWidgetsController>() : null;
+
+  /// False when the user switched [w] off (always true without the settings controller).
+  bool isWidgetShown(DashboardWidget w) => _widgets?.isShown(w) ?? true;
+
+  void Function()? _widgetsListenerDisposer;
+  bool _mapWasHidden = false;
+  Future<void> _widgetSettingsApplied = Future<void>.value();
+
+  /// The last change of the settings applied to the dashboard (tests wait for it).
+  @visibleForTesting
+  Future<void> get widgetSettingsApplied => _widgetSettingsApplied;
+
+  // Before the first load nothing is fetched yet: the start state is set directly.
+  void _listenToWidgetSettings() {
+    final DashboardWidgetsController? widgets = _widgets;
+    if (widgets == null) return;
+    if (_shouldLeaveEntity(widgets.isShown)) {
+      currentEntityType = _otherEntity(currentEntityType);
+    }
+    if (!widgets.isShown(DashboardWidget.map)) {
+      isMapView = false;
+      isFullMapMode = false;
+      _mapWasHidden = true;
+    }
+    _widgetsListenerDisposer = widgets.addListener(() {
+      _widgetSettingsApplied = applyWidgetSettings();
+    });
+  }
+
+  static DashboardWidget _widgetOf(FmsEntityType type) =>
+      type == FmsEntityType.vehicle ? DashboardWidget.vehicle : DashboardWidget.infra;
+
+  static FmsEntityType _otherEntity(FmsEntityType type) =>
+      type == FmsEntityType.vehicle ? FmsEntityType.infra : FmsEntityType.vehicle;
+
+  // The button of the type on screen is off and the other one is on: go to the other type.
+  // Both off: the dashboard stays where it is (the user only removed the buttons).
+  bool _shouldLeaveEntity(bool Function(DashboardWidget) shown) =>
+      !shown(_widgetOf(currentEntityType)) && shown(_widgetOf(_otherEntity(currentEntityType)));
+
+  /// Applies the settings: what was switched off closes (map, 3D panel, 객체 현황) and the
+  /// dashboard leaves an entity type whose button is off (when the other button is on); a map
+  /// switched back on is shown again.
+  /// Always rebuilds the dashboard, so the toolbar shows the change.
+  Future<void> applyWidgetSettings() async {
+    final bool mapShown = isWidgetShown(DashboardWidget.map);
+    if (!mapShown) {
+      isMapView = false;
+      isFullMapMode = false;
+    } else if (_mapWasHidden) {
+      isMapView = true;
+    }
+    _mapWasHidden = !mapShown;
+    if (!isWidgetShown(DashboardWidget.objects3D)) {
+      isObjects3DOpen = false;
+      objects3DDeviceId = null;
+    }
+    if (!isWidgetShown(DashboardWidget.objectsStatus) && isObjectsStatusOpen) {
+      toggleObjectsStatus(); // closes it (and its LIVE polling)
+    }
+    update();
+    if (_shouldLeaveEntity(isWidgetShown)) {
+      await changeEntityType(_otherEntity(currentEntityType));
+    }
   }
 
   Future<void> initialize() async {
@@ -595,6 +674,11 @@ class DashboardController extends GetxController {
     activeFilterValue = null;
     _resetCursorState();
     _statusCtrl.resetIfOpen();
+    // An open 3D panel follows the 차량/인프라 toggle and shows the latest device.
+    if (isObjects3DOpen) {
+      objects3DEntityType = type;
+      objects3DDeviceId = null;
+    }
     _rebuildCachedFields();
     update();
 
@@ -604,8 +688,43 @@ class DashboardController extends GetxController {
     await loadPage(1, resetFilters: true, force: true);
   }
 
+  // ── 3D objects side panel ──
+  // Opens the panel (or switches it to another device when it is already open).
+  void openObjects3D(FmsEntityType type, {int? deviceId}) {
+    if (!isWidgetShown(DashboardWidget.objects3D)) return;
+    isObjects3DOpen = true;
+    objects3DEntityType = type;
+    objects3DDeviceId = deviceId;
+    update();
+  }
+
+  // Toolbar chip: opens with the selected entity type and [deviceId] (the device selected on
+  // the map; null = the device with the newest data), or closes.
+  void toggleObjects3D({int? deviceId}) {
+    if (isObjects3DOpen) {
+      closeObjects3D();
+    } else {
+      openObjects3D(currentEntityType, deviceId: deviceId);
+    }
+  }
+
+  // A device picked on the map (vehicle / infra list, table row): an open 3D panel shows it;
+  // a closed one stays closed.
+  void showPickedDeviceIn3D(FmsEntityType type, int deviceId) {
+    if (!isObjects3DOpen) return;
+    if (objects3DEntityType == type && objects3DDeviceId == deviceId) return;
+    openObjects3D(type, deviceId: deviceId);
+  }
+
+  void closeObjects3D() {
+    if (!isObjects3DOpen) return;
+    isObjects3DOpen = false;
+    objects3DDeviceId = null;
+    update();
+  }
+
   void enableMapView() {
-    if (isMapView) return;
+    if (isMapView || !isWidgetShown(DashboardWidget.map)) return;
     isMapView = true;
     update();
   }
@@ -618,7 +737,7 @@ class DashboardController extends GetxController {
 
   // 지도 전체 화면 모드
   void enableFullMapMode() {
-    if (isFullMapMode) return;
+    if (isFullMapMode || !isWidgetShown(DashboardWidget.map)) return;
     isFullMapMode = true;
     update();
   }

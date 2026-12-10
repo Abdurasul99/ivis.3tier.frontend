@@ -259,6 +259,56 @@ const Map<String, String> _englishText = <String, String>{
   '보행자': 'Pedestrian',
   '이륜차': 'Two-wheeler',
 
+  // ── 3D objects screen ──────────────────────────────────────────────────────
+  '3D 객체': '3D Objects',
+  '객체': 'objects',
+  '실시간': 'Live',
+  '뒤에서': 'Behind',
+  '위에서': 'Top',
+  '자유 시점': 'Free view',
+  '등록된 위치 기준': 'Placed at the registered location',
+  '추정 위치 기준': 'Placed at the estimated location',
+  '위치 미등록 · 객체 중심 기준': 'No registered location · centred on its objects',
+  '수신된 데이터가 없습니다': 'No data received',
+  '표시할 장치가 없습니다': 'No devices to show',
+  '주변에 검출된 객체가 없습니다': 'No objects detected nearby',
+  '데이터를 불러오지 못했습니다. 잠시 후 다시 시도합니다.': 'Could not load the data. Trying again shortly.',
+  '이 브라우저에서는 3D 화면을 표시할 수 없습니다 (WebGL 미지원).':
+      'This browser cannot show the 3D view (no WebGL).',
+  '3D 화면을 불러오는 중…': 'Loading the 3D view…',
+  '클릭하면 크게 보기': 'Click to enlarge',
+  '닫기': 'Close',
+  '모델': 'Models',
+  '3D 화면을 불러오지 못했습니다. 페이지를 새로고침(F5)해 주세요.':
+      'Could not load the 3D view. Refresh the page (F5).',
+  // ── 설정 → 대시보드 관리 ───────────────────────────────────────────────────
+  '대시보드 관리': 'Dashboard Settings',
+  '대시보드 상단에서 사용하지 않는 기능을 끄거나 다시 켭니다. 이 브라우저에만 저장됩니다.':
+      'Switch dashboard toolbar features off or back on. Saved in this browser only.',
+  '상단의 차량 버튼': 'The Vehicle button at the top',
+  '상단의 인프라 버튼': 'The Infrastructure button at the top',
+  '지도 버튼, 지도 위치 선택, 지도 화면': 'Map button, map position menu and the map',
+  '3D 객체 버튼, 지도 마커의 3D 미리보기와 3D 패널': '3D Objects button, the 3D preview on map markers and the 3D panel',
+  '객체 현황 버튼과 패널': 'Object Status button and panel',
+  '차량과 인프라 버튼을 모두 끄면 대시보드는 지금 보고 있는 데이터를 계속 표시합니다.':
+      'With both the Vehicle and Infrastructure buttons off, the dashboard keeps showing its current data.',
+  '모두 켜기': 'Turn all on',
+  '모두 끄기': 'Turn all off',
+
+  // -- 3D timeline (vehicle replay) --
+  '기록을 불러오는 중…': 'Loading the record…',
+  '기록을 불러오지 못했습니다. 잠시 후 다시 시도합니다.': 'Could not load the record. Trying again shortly.',
+  '날짜를 선택하세요': 'Choose a date',
+  '이 날에는 기록이 없습니다': 'No record on this day',
+  '기록': 'Record',
+  '재생': 'Play',
+  '일시정지': 'Pause',
+  '기록이 없습니다': 'No record',
+  '이 날의 기록 끝': "End of the day's record",
+  '10초 뒤로': 'Back 10 s',
+  '10초 앞으로': 'Forward 10 s',
+  '서버 부하를 줄이기 위해 제한됩니다': 'Limited to keep the server load low',
+
   // ── Map ────────────────────────────────────────────────────────────────────
   '데이터 수신 중...': 'Receiving data...',
   '차량 없음': 'No vehicles',
