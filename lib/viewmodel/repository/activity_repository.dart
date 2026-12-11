@@ -60,6 +60,19 @@ class ActivityEventItem {
       occurredAtMs: int.parse(json['occurred_at_ms'].toString()),
     );
   }
+
+  // 형식이 깨진 행은 건너뛴다. 한 행 때문에 목록 전체가 비지 않게 한다.
+  static List<ActivityEventItem> listFromJson(List<dynamic> rawList) {
+    final List<ActivityEventItem> items = <ActivityEventItem>[];
+    for (final Map<String, dynamic> row in rawList.whereType<Map<String, dynamic>>()) {
+      try {
+        items.add(ActivityEventItem.fromJson(row));
+      } catch (e) {
+        debugPrint('[ActivityEventItem] skip row: $e');
+      }
+    }
+    return items;
+  }
 }
 
 // ─────────────────────────────────────────────
@@ -246,10 +259,7 @@ class ActivityRepository extends BaseRepository {
       final List<dynamic> rawList =
           respBody['items'] as List<dynamic>? ?? <dynamic>[];
       final int total = (respBody['totalCount'] as num?)?.toInt() ?? 0;
-      final List<ActivityEventItem> items = rawList
-          .whereType<Map<String, dynamic>>()
-          .map(ActivityEventItem.fromJson)
-          .toList();
+      final List<ActivityEventItem> items = ActivityEventItem.listFromJson(rawList);
       return (items: items, totalCount: total);
     } catch (e) {
       debugPrint('[ActivityRepository.requestEvents] $e');
