@@ -1,5 +1,5 @@
 # ivis.3tier.frontend
-Dasboard to monitor vechicle data
+Dashboard to monitor vehicle data
 Here's the website url
 http://office.3-tier.com/
 for frontend view only 
