@@ -311,7 +311,10 @@ class Objects3DSceneBuilder {
           session: _session!, kind: 'vehicle', deviceId: vehicleId, objects: const <Objects3DObject>[], live: false);
     }
     _setOrigin(e, n);
-    final double yawDeg = _num(status['heading_deg'] ?? status['orientation_heading']) ?? 0;
+    // ETRI's vehicles send compass bearings; the view works with yaw (objects3DHeadingIsBearing)
+    final bool bearing = objects3DHeadingIsBearing(vehicleId);
+    final double yawDeg =
+        objects3DYawDeg(_num(status['heading_deg'] ?? status['orientation_heading']) ?? 0, bearing: bearing);
     final double? mps = _num(status['mps'] ?? status['velocity_mps']);
     final double speedKph = _num(status['velocity_kph']) ?? (mps == null ? 0 : mps * 3.6);
     final int? ts = _int(status['time_stamp_ms'] ?? status['time_stamp']);
@@ -364,7 +367,11 @@ class Objects3DSceneBuilder {
       kind: 'vehicle',
       deviceId: vehicleId,
       ego: ego,
-      objects: _objects(objects, centerE: egoE, centerN: egoN),
+      objects: _objects(objects,
+          centerE: egoE,
+          centerN: egoN,
+          kiapiClasses: kKiapiVehicleIds.contains(vehicleId),
+          bearingHeadings: bearing),
       live: _live(ts, nowMs),
       packetTsMs: ts,
       frameTsMs: frameTs,
@@ -424,7 +431,7 @@ class Objects3DSceneBuilder {
       session: _session!,
       kind: 'infra',
       deviceId: infraId,
-      objects: _objects(objects, centerE: _anchorE!, centerN: _anchorN!),
+      objects: _objects(objects, centerE: _anchorE!, centerN: _anchorN!, kiapiClasses: kKiapiInfraIds.contains(infraId)),
       live: _live(ts, nowMs),
       anchorX: _anchorE! - _originE,
       anchorY: _anchorN! - _originN,
@@ -490,7 +497,14 @@ class Objects3DSceneBuilder {
     return keys;
   }
 
-  List<Objects3DObject> _objects(List<dynamic> rows, {required double centerE, required double centerN}) {
+  /// [kiapiClasses]: the sender is a KIAPI device, its codes are Autoware classes and are turned
+  /// into spec codes (objects3DSpecCodeOfKiapi). [bearingHeadings]: the sender's headings are
+  /// compass bearings (objects3DHeadingIsBearing).
+  List<Objects3DObject> _objects(List<dynamic> rows,
+      {required double centerE,
+      required double centerN,
+      bool kiapiClasses = false,
+      bool bearingHeadings = false}) {
     final List<Objects3DObject> out = <Objects3DObject>[];
     final List<Map<dynamic, dynamic>> valid = <Map<dynamic, dynamic>>[];
     final List<int?> ids = <int?>[];
@@ -513,7 +527,8 @@ class Objects3DSceneBuilder {
       final Map<dynamic, dynamic> row = valid[i];
       final double e = es[i];
       final double n = ns[i];
-      final Objects3DType type = objects3DTypeFor(_int(row['object_type'] ?? row['objectType']) ?? 0);
+      final int code = _int(row['object_type'] ?? row['objectType']) ?? 0;
+      final Objects3DType type = objects3DTypeFor(kiapiClasses ? objects3DSpecCodeOfKiapi(code) : code);
       final List<double> def = type.defaultSizeM;
       final double vx = _num(row['linear_velocity_x'] ?? row['linear_vel_x']) ?? 0;
       final double vy = _num(row['linear_velocity_y'] ?? row['linear_vel_y']) ?? 0;
@@ -525,7 +540,10 @@ class Objects3DSceneBuilder {
         objectId: objectId,
         x: e - _originE,
         y: n - _originN,
-        yawRad: (_num(row['orientation_heading'] ?? row['orientationHeading']) ?? 0) * math.pi / 180,
+        yawRad: objects3DYawDeg(_num(row['orientation_heading'] ?? row['orientationHeading']) ?? 0,
+                bearing: bearingHeadings) *
+            math.pi /
+            180,
         lengthM: _sizeM(row['depth'] ?? row['size_depth'], def[0]),
         widthM: _sizeM(row['width'] ?? row['size_width'], def[1]),
         heightM: _sizeM(row['height'] ?? row['size_height'], def[2]),

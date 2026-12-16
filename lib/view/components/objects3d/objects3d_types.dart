@@ -1,9 +1,16 @@
 // Object types of the 3D objects view: name, colour and the figure drawn for each code.
 //
-// Codes 0-5 follow spec 260427 and use the same names and colours as the map. KIAPI works
-// with 9 types and already sends 7, which the spec leaves undefined. Until KIAPI's own list
-// is confirmed, 6-8 (and any other code) are drawn as a plain box of the object's real size
-// and named by their number, so nothing is shown under a guessed name.
+// Codes 0-5 follow spec 260427 and use the same names and colours as the map. Codes 6-8 (and
+// any other code) from other senders are drawn as a plain box of the object's real size and
+// named by their number, so nothing is shown under a guessed name.
+//
+// KIAPI's devices send the object classes of Autoware instead (0 unknown, 1 car, 2 truck,
+// 3 bus, 4 trailer, 5 motorcycle, 6 bicycle, 7 pedestrian). Checked on their data by size and
+// speed: infra 135 code 4 = 12 m vehicles, code 6 = 0.8 x 2.1 m riders, code 7 = 0.7 x 0.7 x
+// 1.7 m walking on the crosswalks (2026-12-04); vehicles 10/11 and infra 132/133/155 send
+// 0/1/3/5/7 with code 7 = 0.5-0.6 m wide slow objects (2026-12-11). The ETRI vehicle 60 follows
+// the spec (code 4 = 0.9 m wide, standing). Their codes are turned into spec codes, so names,
+// colours, counts and the type filter are the same as for every other device.
 
 import 'dart:ui' show Color;
 
@@ -61,6 +68,31 @@ final List<Objects3DType> objects3DTypes = <Objects3DType>[
   const Objects3DType(7, null, 0x00838F, Objects3DFigure.generic),
   const Objects3DType(8, null, 0x6D4C41, Objects3DFigure.generic),
 ];
+
+/// KIAPI vehicles and infra: their object codes are Autoware classes (see the top of this file).
+/// A simulator that reuses one of these ids gets the same translation of its codes.
+const Set<int> kKiapiVehicleIds = <int>{10, 11};
+const Set<int> kKiapiInfraIds = <int>{132, 133, 135, 155};
+
+/// Spec 260427 code of an Autoware class sent by KIAPI: trailer → truck, bicycle → two-wheeler,
+/// pedestrian → pedestrian; car, truck, bus, motorcycle and unknown keep their code.
+int objects3DSpecCodeOfKiapi(int code) => switch (code) {
+      4 => 2,
+      6 => 5,
+      7 => 4,
+      _ => code,
+    };
+
+/// True for the vehicles that send headings as compass bearings (0° = north, clockwise) instead
+/// of the yaw the 3D view works with (0° = east, counter-clockwise), which KIAPI and our
+/// simulator send. These are ETRI's vehicles, ids 50-99 in spec 260427. Checked on the motion
+/// of vehicle 60 (2026-12-11): its own heading fits as a bearing in 213 of 216 samples (as a
+/// yaw in 9), its objects' headings in 66 of 98 (as a yaw in 7); drawn as a yaw, its cars,
+/// buses and trucks stood turned around or sideways.
+bool objects3DHeadingIsBearing(int vehicleId) => vehicleId >= 50 && vehicleId <= 99;
+
+/// Yaw in degrees (0° = east, counter-clockwise) of a heading as the device sent it.
+double objects3DYawDeg(double heading, {required bool bearing}) => bearing ? 90 - heading : heading;
 
 /// Type of [code]; codes outside 0-8 get a grey box named by their number.
 Objects3DType objects3DTypeFor(int code) {

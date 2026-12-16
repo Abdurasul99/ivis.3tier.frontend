@@ -55,18 +55,53 @@ void main() {
       expect(mapObjectTypeBucket(7), 0);
       expect(mapObjectTypeBucket(-1), 0);
     });
+
+    test('KIAPI Autoware classes become spec codes: trailer truck, bicycle two-wheeler, pedestrian', () {
+      expect(<int>[0, 1, 2, 3, 4, 5, 6, 7, 8].map(objects3DSpecCodeOfKiapi).toList(), <int>[0, 1, 2, 3, 2, 5, 5, 4, 8]);
+    });
+
+    test('KIAPI vehicles 10/11 draw code 7 as pedestrian; other vehicles keep the spec codes', () {
+      final List<dynamic> rows = <dynamic>[obj(1, 7, e0 + 5, n0, w: 600, d: 600, h: 1700), obj(2, 4, e0 + 9, n0)];
+      for (final int id in <int>[10, 11]) {
+        final Objects3DFrame f =
+            Objects3DSceneBuilder().vehicleFrame(vehicleId: id, status: status(), objects: rows, nowMs: now);
+        expect(f.objects.map((Objects3DObject o) => o.type.figure).toList(),
+            <Objects3DFigure>[Objects3DFigure.pedestrian, Objects3DFigure.truck],
+            reason: 'vehicle $id');
+        expect(f.objects.first.type.name, '보행자');
+      }
+      final Objects3DFrame etri =
+          Objects3DSceneBuilder().vehicleFrame(vehicleId: 60, status: status(), objects: rows, nowMs: now);
+      expect(etri.objects.map((Objects3DObject o) => o.type.code).toList(), <int>[7, 4]);
+      expect(etri.objects.last.type.figure, Objects3DFigure.pedestrian);
+    });
+
+    test('KIAPI infra 132/133/135/155 translate their codes, other infra do not', () {
+      final List<dynamic> rows = <dynamic>[
+        obj(1, 6, e0 + 3, n0, w: 840, d: 2100, h: 1600),
+        obj(2, 7, e0 + 6, n0, w: 700, d: 700, h: 1700),
+      ];
+      for (final int id in kKiapiInfraIds) {
+        final Objects3DFrame f = Objects3DSceneBuilder().infraFrame(infraId: id, objects: rows, nowMs: now);
+        expect(f.typeCounts, <int, int>{5: 1, 4: 1}, reason: 'infra $id');
+      }
+      final Objects3DFrame other = Objects3DSceneBuilder().infraFrame(infraId: 3, objects: rows, nowMs: now);
+      expect(other.typeCounts, <int, int>{6: 1, 7: 1});
+      expect(other.objects.map((Objects3DObject o) => o.type.figure).toSet(), <Objects3DFigure>{Objects3DFigure.generic});
+    });
   });
 
   group('vehicle frame', () {
     test('objects are placed relative to the first vehicle position, nearest first', () {
       final Objects3DSceneBuilder b = Objects3DSceneBuilder();
+      // vehicle 20 sends yaw (0 = east, counter-clockwise), like KIAPI and the simulator
       final Objects3DFrame f = b.vehicleFrame(
-        vehicleId: 60,
+        vehicleId: 20,
         status: status(),
         objects: <dynamic>[obj(1, 1, e0 + 30, n0), obj(2, 4, e0, n0 + 5, h: 1700)],
         nowMs: now,
       );
-      expect(f.session, 'vehicle:60');
+      expect(f.session, 'vehicle:20');
       expect(f.ego!.x, 0);
       expect(f.ego!.y, 0);
       expect(f.ego!.yawRad, closeTo(math.pi / 2, 1e-9));
@@ -79,7 +114,7 @@ void main() {
 
       // the vehicle moves 10 m east: the origin stays, distances follow the vehicle
       final Objects3DFrame g = b.vehicleFrame(
-        vehicleId: 60,
+        vehicleId: 20,
         status: status(e: e0 + 10),
         objects: <dynamic>[obj(1, 1, e0 + 30, n0)],
         nowMs: now + 1000,
@@ -87,6 +122,34 @@ void main() {
       expect(g.ego!.x, closeTo(10, 1e-6));
       expect(g.objects.single.x, closeTo(30, 1e-6));
       expect(g.objects.single.distanceM, closeTo(20, 1e-6));
+    });
+
+    test('ETRI vehicles (ids 50-99) send compass bearings: the vehicle and its objects get yaw', () {
+      expect(<int>[49, 50, 60, 99, 100].map(objects3DHeadingIsBearing).toList(), <bool>[false, true, true, true, false]);
+      // bearing 90 = east, bearing 0 = north
+      final Objects3DFrame f = Objects3DSceneBuilder().vehicleFrame(
+          vehicleId: 60, status: status(yaw: 90), objects: <dynamic>[obj(1, 1, e0 + 10, n0, yaw: 0)], nowMs: now);
+      expect(f.ego!.yawRad, closeTo(0, 1e-9));
+      expect(f.ego!.headingYawDeg, closeTo(0, 1e-9));
+      expect(objects3DHeadingText(f.ego!.headingYawDeg), startsWith('90°'));
+      expect(f.objects.single.yawRad, closeTo(math.pi / 2, 1e-9));
+      // the same numbers from KIAPI are yaw already
+      final Objects3DFrame k = Objects3DSceneBuilder().vehicleFrame(
+          vehicleId: 11, status: status(yaw: 90), objects: <dynamic>[obj(1, 1, e0 + 10, n0, yaw: 0)], nowMs: now);
+      expect(k.ego!.yawRad, closeTo(math.pi / 2, 1e-9));
+      expect(k.objects.single.yawRad, closeTo(0, 1e-9));
+    });
+
+    test('an ETRI vehicle is moved to the packet time of its objects along its bearing', () {
+      // bearing 0 = north: 10 m/s for 0.5 s moves the vehicle 5 m north, not east
+      final Objects3DFrame f = Objects3DSceneBuilder().vehicleFrame(
+        vehicleId: 60,
+        status: <String, dynamic>{...status(yaw: 0, ts: now), 'velocity_kph': 36.0},
+        objects: <dynamic>[obj(1, 1, e0 + 20, n0, ts: now + 500)],
+        nowMs: now + 600,
+      );
+      expect(f.ego!.x, closeTo(0, 1e-6));
+      expect(f.ego!.y, closeTo(5, 1e-6));
     });
 
     test('sizes: millimetres to metres, missing size uses the type default, kept in 0.3-25 m', () {

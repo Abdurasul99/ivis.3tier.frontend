@@ -7,7 +7,8 @@
 // the labels, the HUD and the camera buttons. All text comes from Flutter (translated there).
 //
 // Frame coordinates: x = east, y = north in metres from a session origin chosen by Flutter;
-// yaw in radians, east = 0, counter-clockwise (spec 260427 heading). three.js uses
+// yaw in radians, east = 0, counter-clockwise (as KIAPI and the simulator send it; Flutter turns
+// the compass bearings of ETRI's vehicles into it, objects3d_types.dart). three.js uses
 // x = east, y = up, z = south, so a point (x, y) is drawn at (x, 0, -y) and rotation.y = yaw
 // turns the model's +X axis (its front) to the heading.
 //
@@ -26,8 +27,9 @@ import * as THREE from './three.module.min.js';
 
 const COLORS = {
   background: 0xe8edf2,
+  // plain grey ground wherever no map has anything (user decision 2026-12-11): between the
+  // roads of the map tiles and where there are no tiles; nothing is guessed on it
   ground: 0xc4cbd3,
-  mapGround: 0xb4bba7, // land between the roads where the HD map is shown (distinct from the sky)
   ring: 0xf6f8fb,
   ego: 0x2f63a8, // marks under the own vehicle (disc, heading strip)
   egoPaint: '#aeb3b9', // the own vehicle: silver grey as in the reference photos
@@ -2426,214 +2428,6 @@ function buildEnvironment(renderer) {
   return tex;
 }
 
-// ── road surface learned from the traffic ───────────────────────────────────
-// There is no map: every vehicle that moves paints its swept path into a grid (0.5 m cells) and
-// the painted area is drawn as asphalt with light edges. A moving vehicle seen for the first
-// time also paints a weaker strip ahead of and behind it along its heading, so roads appear
-// within seconds and firm up as traffic passes. Kept for the session only; the grid follows the
-// camera focus when it moves far away.
-const ROAD_CELL = 0.5;
-const ROAD_N = 512; // 256 m square
-const ROAD_SCALE = 2; // texture pixels per grid cell
-const ROAD_FIGS = new Set(['car', 'truck', 'bus', 'twoWheeler']);
-
-function asphaltBump() {
-  return canvasTexture('asphalt', 256, 256, (ctx) => {
-    const img = ctx.createImageData(256, 256);
-    let s = 12345;
-    for (let i = 0; i < 256 * 256; i++) {
-      s = (s * 1103515245 + 12345) >>> 0;
-      const v = 110 + ((s >>> 16) % 70);
-      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
-      img.data[i * 4 + 3] = 255;
-    }
-    ctx.putImageData(img, 0, 0);
-  });
-}
-
-class RoadMap {
-  constructor() {
-    const N = ROAD_N;
-    this.w = new Float32Array(N * N);
-    this.a = new Float32Array(N * N);
-    this.b = new Float32Array(N * N);
-    this.ox = 0;
-    this.oz = 0;
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = this.canvas.height = N * ROAD_SCALE;
-    this.ctx = this.canvas.getContext('2d', { willReadFrequently: false });
-    this.di0 = this.dj0 = N;
-    this.di1 = this.dj1 = -1;
-    this.texture = new THREE.CanvasTexture(this.canvas);
-    this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.texture.anisotropy = 8;
-    const size = N * ROAD_CELL;
-    const bump = asphaltBump().clone();
-    bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
-    bump.repeat.set(size / 3, size / 3);
-    bump.needsUpdate = true;
-    const mat = new THREE.MeshStandardMaterial({
-      map: this.texture, transparent: true, depthWrite: false, roughness: 0.92, metalness: 0, envMapIntensity: 0.4,
-      bumpMap: bump, bumpScale: 0.6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-    });
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), mat);
-    this.mesh.position.y = 0.006;
-    this.mesh.receiveShadow = true;
-    this.mesh.renderOrder = -1;
-    this.dirty = true;
-    this.lastDraw = -1e9;
-  }
-
-  dispose() {
-    this.texture.dispose();
-    this.mesh.geometry.dispose();
-    if (this.mesh.material.bumpMap) this.mesh.material.bumpMap.dispose();
-    this.mesh.material.dispose();
-    this.canvas.width = this.canvas.height = 0;
-    this.w = this.a = this.b = null;
-  }
-
-  clear() {
-    this.w.fill(0);
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.texture.needsUpdate = true;
-    this.di0 = this.dj0 = ROAD_N;
-    this.di1 = this.dj1 = -1;
-    this.ox = 0;
-    this.oz = 0;
-    this.mesh.position.x = 0;
-    this.mesh.position.z = 0;
-    this.dirty = true;
-  }
-
-  // keep the grid around the focus: shift it by whole cells when the focus is far from its centre
-  follow(fx, fz) {
-    const lim = (ROAD_N * ROAD_CELL) / 4;
-    if (Math.abs(fx - this.ox) < lim && Math.abs(fz - this.oz) < lim) return;
-    const N = ROAD_N;
-    const di = Math.round((fx - this.ox) / ROAD_CELL);
-    const dj = Math.round((fz - this.oz) / ROAD_CELL);
-    const old = this.w;
-    const w = new Float32Array(N * N);
-    for (let j = 0; j < N; j++) {
-      const sj = j + dj;
-      if (sj < 0 || sj >= N) continue;
-      for (let i = 0; i < N; i++) {
-        const si = i + di;
-        if (si >= 0 && si < N) w[j * N + i] = old[sj * N + si];
-      }
-    }
-    this.w = w;
-    // the texture moves with the grid: redraw everything
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.di0 = this.dj0 = 0;
-    this.di1 = this.dj1 = N - 1;
-    this.ox += di * ROAD_CELL;
-    this.oz += dj * ROAD_CELL;
-    this.mesh.position.x = this.ox;
-    this.mesh.position.z = this.oz;
-    this.dirty = true;
-  }
-
-  // a capsule of radius `half` from (x0, z0) to (x1, z1), scene coordinates
-  stamp(x0, z0, x1, z1, half, weight) {
-    const N = ROAD_N;
-    const H = (N * ROAD_CELL) / 2;
-    x0 -= this.ox; x1 -= this.ox; z0 -= this.oz; z1 -= this.oz;
-    const i0 = Math.max(0, Math.floor((Math.min(x0, x1) - half + H) / ROAD_CELL));
-    const i1 = Math.min(N - 1, Math.ceil((Math.max(x0, x1) + half + H) / ROAD_CELL));
-    const j0 = Math.max(0, Math.floor((Math.min(z0, z1) - half + H) / ROAD_CELL));
-    const j1 = Math.min(N - 1, Math.ceil((Math.max(z0, z1) + half + H) / ROAD_CELL));
-    const dx = x1 - x0;
-    const dz = z1 - z0;
-    const len2 = dx * dx + dz * dz;
-    const h2 = half * half;
-    this.di0 = Math.min(this.di0, i0); this.di1 = Math.max(this.di1, i1);
-    this.dj0 = Math.min(this.dj0, j0); this.dj1 = Math.max(this.dj1, j1);
-    for (let j = j0; j <= j1; j++) {
-      const cz = (j + 0.5) * ROAD_CELL - H;
-      for (let i = i0; i <= i1; i++) {
-        const cx = (i + 0.5) * ROAD_CELL - H;
-        let u = len2 > 0 ? ((cx - x0) * dx + (cz - z0) * dz) / len2 : 0;
-        u = u < 0 ? 0 : u > 1 ? 1 : u;
-        const ex = cx - (x0 + dx * u);
-        const ez = cz - (z0 + dz * u);
-        if (ex * ex + ez * ez <= h2) {
-          const k = j * N + i;
-          if (this.w[k] < weight) this.w[k] = weight;
-        }
-      }
-    }
-    this.dirty = true;
-  }
-
-  // at most once a second: soften the changed part of the grid and paint it at twice the grid
-  // resolution (bilinear), asphalt with a thin light edge line along the border
-  draw(now) {
-    if (!this.dirty || now - this.lastDraw < 1000) return;
-    this.dirty = false;
-    this.lastDraw = now;
-    const N = ROAD_N;
-    const S = ROAD_SCALE;
-    const M = N * S;
-    const pad = 4;
-    const i0 = Math.max(0, this.di0 - pad);
-    const i1 = Math.min(N - 1, this.di1 + pad);
-    const j0 = Math.max(0, this.dj0 - pad);
-    const j1 = Math.min(N - 1, this.dj1 + pad);
-    this.di0 = this.dj0 = N;
-    this.di1 = this.dj1 = -1;
-    if (i1 < i0 || j1 < j0) return;
-    const { w, a, b } = this;
-    for (let j = j0; j <= j1; j++) {
-      const row = j * N;
-      for (let i = i0; i <= i1; i++) {
-        const l = i > 0 ? w[row + i - 1] : 0;
-        const rr = i < N - 1 ? w[row + i + 1] : 0;
-        a[row + i] = (l + w[row + i] + rr) / 3;
-      }
-    }
-    for (let j = j0; j <= j1; j++) {
-      for (let i = i0; i <= i1; i++) {
-        const up = j > 0 ? a[(j - 1) * N + i] : 0;
-        const dn = j < N - 1 ? a[(j + 1) * N + i] : 0;
-        b[j * N + i] = (up + a[j * N + i] + dn) / 3;
-      }
-    }
-    const px0 = i0 * S;
-    const py0 = j0 * S;
-    const pw = (i1 - i0 + 1) * S;
-    const ph = (j1 - j0 + 1) * S;
-    const img = this.ctx.createImageData(pw, ph);
-    const d = img.data;
-    for (let y = 0; y < ph; y++) {
-      const gy = (py0 + y + 0.5) / S - 0.5;
-      const yj = Math.max(0, Math.min(N - 2, Math.floor(gy)));
-      const fy = Math.max(0, Math.min(1, gy - yj));
-      for (let x = 0; x < pw; x++) {
-        const gx = (px0 + x + 0.5) / S - 0.5;
-        const xi = Math.max(0, Math.min(N - 2, Math.floor(gx)));
-        const fx = Math.max(0, Math.min(1, gx - xi));
-        const k = yj * N + xi;
-        const v = (b[k] * (1 - fx) + b[k + 1] * fx) * (1 - fy) + (b[k + N] * (1 - fx) + b[k + N + 1] * fx) * fy;
-        const o = (y * pw + x) * 4;
-        if (v < 0.38) {
-          d[o + 3] = 0;
-          continue;
-        }
-        const edge = v < 0.6;
-        const alpha = v < 0.45 ? (v - 0.38) / 0.07 : 1;
-        d[o] = edge ? 222 : 84;
-        d[o + 1] = edge ? 224 : 89;
-        d[o + 2] = edge ? 218 : 96;
-        d[o + 3] = Math.round(alpha * (edge ? 235 : 240));
-      }
-    }
-    this.ctx.putImageData(img, px0, py0);
-    this.texture.needsUpdate = true;
-  }
-}
-
 // ── HD map: NGII precision road map + MOLIT building register ───────────────
 // Tiles of 250 m are prepared offline (tools in Desktop/3tier-dev/_hdmap): the road surface cut
 // at the surveyed curbs, sidewalks, lane lines with their real colour and pattern, stop lines,
@@ -3905,9 +3699,11 @@ class View {
       new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1, metalness: 0, envMapIntensity: 0.6 }));
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
+    // 6 cm below the map: the asphalt of the tiles lies only 2 cm above 0, and with a coarse
+    // depth buffer (seen with SwiftShader) the plane hid the road in the chase and orbit views
+    ground.position.y = -0.06;
     this.scene.add(ground);
     this.ground = ground;
-    this.groundMapped = false;
 
     // highlights of the situation: the stop line ahead (red strip) and the signal head that
     // faces the vehicle (yellow frame); placed by updateSituation
@@ -3922,8 +3718,6 @@ class View {
     this.rings = buildRings();
     this.scene.add(this.rings);
     this.scene.add(this.stopMark, this.sigMark);
-    this.road = new RoadMap();
-    this.scene.add(this.road.mesh);
     this.hd = new HdMap(this.scene);
 
     // own vehicle: IONIQ 5
@@ -4355,8 +4149,6 @@ class View {
     if (ego) {
       if (!this.egoTrack) this.egoTrack = this.newTrack(ego, ts);
       else this.retarget(this.egoTrack, ego, dur, ts);
-      if (!this.egoSeed) this.egoSeed = {};
-      this.egoRoadPrev = this.paintRoad(this.egoRoadPrev, ego, 1.9, now, this.egoSeed);
       this.ego.visible = true;
       const len = ego.speedKph > 1 ? clamp((ego.speedKph / 3.6) * 3, 4, 45) : 0;
       this.ribbon.visible = len > 0;
@@ -4427,7 +4219,6 @@ class View {
       t.seenTs = ts;
       const shapeKey = `${o.fig}:${o.color}`;
       if (t.shapeKey !== shapeKey || this.resized(t.size, o)) this.buildObjectMesh(t, o, shapeKey);
-      if (ROAD_FIGS.has(o.fig)) t.roadPrev = this.paintRoad(t.roadPrev, o, Math.max(o.w || 1.8, 1.7), now, t);
       t.data = o;
       t.group.visible = !hidden.has(o.t);
     }
@@ -4679,24 +4470,6 @@ class View {
     for (const t of this.tracks.values()) if (t.group && !t.leaving) check(t.group, t.cur.x, t.cur.y);
   }
 
-  // Paints the path since the previous frame (moving vehicles only); returns the new position.
-  paintRoad(prev, o, width, now, seedHolder) {
-    const cur = { x: o.x, y: o.y, at: now };
-    if (!prev) return cur;
-    const dt = (now - prev.at) / 1000;
-    const dist = Math.hypot(o.x - prev.x, o.y - prev.y);
-    if (dt <= 0 || dist / dt < 1.5 || dist > 45) return cur;
-    const half = width / 2 + 0.65;
-    this.road.stamp(prev.x, -prev.y, o.x, -o.y, half, 1);
-    if (seedHolder && !seedHolder.roadSeeded) {
-      seedHolder.roadSeeded = true;
-      const c = Math.cos(o.yaw || 0);
-      const s = Math.sin(o.yaw || 0);
-      this.road.stamp(o.x - c * 12, -(o.y - s * 12), o.x + c * 16, -(o.y + s * 16), half, 1);
-    }
-    return cur;
-  }
-
   // ts: packet time of the pose (null when the frame has none)
   newTrack(p, ts = null) {
     const pose = { x: p.x, y: p.y, yaw: finite(p.yaw) ? p.yaw : 0 };
@@ -4750,9 +4523,6 @@ class View {
     for (const t of this.tracks.values()) if (t.group) this.scene.remove(t.group);
     this.tracks.clear();
     this.egoTrack = null;
-    this.egoRoadPrev = null;
-    this.egoSeed = null;
-    if (this.road) this.road.clear();
   }
 
   // Hidden preview: no frames are drawn and no tiles are loaded until it is shown again.
@@ -4841,17 +4611,7 @@ class View {
       this.updateJunction();
       this.updateSeeThrough();
     }
-    const mapped = this.hd.covered;
-    this.road.mesh.visible = !mapped;
-    if (!mapped) {
-      this.road.follow(focus.x, focus.z);
-      this.road.draw(now);
-    }
     const hasMap = this.hd.hasTiles;
-    if (hasMap !== this.groundMapped) {
-      this.groundMapped = hasMap;
-      this.ground.material.color.setHex(hasMap ? COLORS.mapGround : COLORS.ground);
-    }
     const credit = hasMap ? this.hd.attribution() : '';
     if (credit !== this.attribText) {
       this.attribText = credit;
@@ -5058,7 +4818,6 @@ class View {
     }
     if (this.hd) this.hd.dispose();
     if (this.envMap) this.envMap.dispose();
-    if (this.road) this.road.dispose();
     if (this.ground) {
       this.ground.geometry.dispose();
       this.ground.material.dispose();
@@ -5072,7 +4831,6 @@ class View {
       this.renderer.domElement.remove();
     }
     this.root.remove();
-    this.road = null;
     this.hd = null;
     this.scene = null;
     this.tracks.clear();
