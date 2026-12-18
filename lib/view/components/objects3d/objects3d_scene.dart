@@ -8,6 +8,7 @@
 
 import 'dart:math' as math;
 
+import '../../../constants/object_type_codes.dart';
 import '../../../utils/geo_utils.dart' as geo;
 import 'objects3d_infra_sites.dart';
 import 'objects3d_types.dart';
@@ -370,7 +371,6 @@ class Objects3DSceneBuilder {
       objects: _objects(objects,
           centerE: egoE,
           centerN: egoN,
-          kiapiClasses: kKiapiVehicleIds.contains(vehicleId),
           bearingHeadings: bearing),
       live: _live(ts, nowMs),
       packetTsMs: ts,
@@ -431,7 +431,7 @@ class Objects3DSceneBuilder {
       session: _session!,
       kind: 'infra',
       deviceId: infraId,
-      objects: _objects(objects, centerE: _anchorE!, centerN: _anchorN!, kiapiClasses: kKiapiInfraIds.contains(infraId)),
+      objects: _objects(objects, centerE: _anchorE!, centerN: _anchorN!),
       live: _live(ts, nowMs),
       anchorX: _anchorE! - _originE,
       anchorY: _anchorN! - _originN,
@@ -497,14 +497,10 @@ class Objects3DSceneBuilder {
     return keys;
   }
 
-  /// [kiapiClasses]: the sender is a KIAPI device, its codes are Autoware classes and are turned
-  /// into spec codes (objects3DSpecCodeOfKiapi). [bearingHeadings]: the sender's headings are
-  /// compass bearings (objects3DHeadingIsBearing).
+  /// Object codes are spec 261217 classes for every sender (objectTypeCode).
+  /// [bearingHeadings]: the sender's headings are compass bearings (objects3DHeadingIsBearing).
   List<Objects3DObject> _objects(List<dynamic> rows,
-      {required double centerE,
-      required double centerN,
-      bool kiapiClasses = false,
-      bool bearingHeadings = false}) {
+      {required double centerE, required double centerN, bool bearingHeadings = false}) {
     final List<Objects3DObject> out = <Objects3DObject>[];
     final List<Map<dynamic, dynamic>> valid = <Map<dynamic, dynamic>>[];
     final List<int?> ids = <int?>[];
@@ -527,8 +523,9 @@ class Objects3DSceneBuilder {
       final Map<dynamic, dynamic> row = valid[i];
       final double e = es[i];
       final double n = ns[i];
-      final int code = _int(row['object_type'] ?? row['objectType']) ?? 0;
-      final Objects3DType type = objects3DTypeFor(kiapiClasses ? objects3DSpecCodeOfKiapi(code) : code);
+      final int code = objectTypeCode(_int(row['object_type'] ?? row['objectType']),
+          widthMm: _num(row['width'] ?? row['size_width']), depthMm: _num(row['depth'] ?? row['size_depth']));
+      final Objects3DType type = objects3DTypeFor(code);
       final List<double> def = type.defaultSizeM;
       final double vx = _num(row['linear_velocity_x'] ?? row['linear_vel_x']) ?? 0;
       final double vy = _num(row['linear_velocity_y'] ?? row['linear_vel_y']) ?? 0;

@@ -258,6 +258,8 @@ const Map<String, String> _englishText = <String, String>{
   '버스': 'Bus',
   '보행자': 'Pedestrian',
   '이륜차': 'Two-wheeler',
+  '트레일러': 'Trailer',
+  '자전거': 'Bicycle',
 
   // ── 3D objects screen ──────────────────────────────────────────────────────
   '3D 객체': '3D Objects',

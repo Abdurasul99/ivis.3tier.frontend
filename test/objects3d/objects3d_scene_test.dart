@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ivis/constants/object_type_codes.dart';
 import 'package:ivis/view/components/infra_vehicle_map.dart' show mapObjectTypeBucket;
 import 'package:ivis/view/components/objects3d/objects3d_infra_sites.dart';
 import 'package:ivis/view/components/objects3d/objects3d_scene.dart';
@@ -40,54 +41,67 @@ Map<String, dynamic> status({double e = e0, double n = n0, double yaw = 90, int 
 
 void main() {
   group('types', () {
-    test('spec codes 0-5 keep the map names and colours, 6-8 are named by number', () {
-      expect(objects3DTypes.length, 9);
+    test('spec 261217 codes 0-7 with the map names and colours, 8 and up named by number', () {
+      expect(objects3DTypes.length, 8);
       expect(objects3DTypeFor(1).name, '승용차');
       expect(objects3DTypeFor(1).colorHex, '#1565C0');
-      expect(objects3DTypeFor(4).figure, Objects3DFigure.pedestrian);
-      expect(objects3DTypeFor(7).name, '타입 7');
-      expect(objects3DTypeFor(7).figure, Objects3DFigure.generic);
+      expect(objects3DTypeFor(4).name, '트레일러');
+      expect(objects3DTypeFor(4).figure, Objects3DFigure.trailer);
+      expect(objects3DTypeFor(5).figure, Objects3DFigure.twoWheeler);
+      expect(objects3DTypeFor(6).name, '자전거');
+      expect(objects3DTypeFor(6).figure, Objects3DFigure.bicycle);
+      expect(objects3DTypeFor(7).name, '보행자');
+      expect(objects3DTypeFor(7).colorHex, '#E8A000');
+      expect(objects3DTypeFor(7).figure, Objects3DFigure.pedestrian);
+      expect(objects3DTypeFor(8).name, '타입 8');
+      expect(objects3DTypeFor(8).figure, Objects3DFigure.generic);
       expect(objects3DTypeFor(42).name, '타입 42');
     });
 
-    test('map buckets: a code outside the spec counts as unknown, not as two-wheeler', () {
+    test('map buckets: codes 0-7 keep their code, anything else counts as unknown', () {
       expect(mapObjectTypeBucket(5), 5);
-      expect(mapObjectTypeBucket(7), 0);
+      expect(mapObjectTypeBucket(7), 7);
+      expect(mapObjectTypeBucket(8), 0);
       expect(mapObjectTypeBucket(-1), 0);
     });
 
-    test('KIAPI Autoware classes become spec codes: trailer truck, bicycle two-wheeler, pedestrian', () {
-      expect(<int>[0, 1, 2, 3, 4, 5, 6, 7, 8].map(objects3DSpecCodeOfKiapi).toList(), <int>[0, 1, 2, 3, 2, 5, 5, 4, 8]);
+    test('a code-4 object under 1.5 x 1.5 m is an old-table pedestrian, a large one a trailer', () {
+      expect(objectTypeCode(4, widthMm: 900, depthMm: 900), 7);
+      expect(objectTypeCode(4, widthMm: 3000, depthMm: 12500), 4);
+      expect(objectTypeCode(4, widthMm: 900, depthMm: 2000), 4);
+      expect(objectTypeCode(4), 4);
+      expect(objectTypeCode(4, widthMm: 0, depthMm: 0), 4);
+      expect(objectTypeCode(7, widthMm: 600, depthMm: 600), 7);
+      expect(objectTypeCode(null), 0);
     });
 
-    test('KIAPI vehicles 10/11 draw code 7 as pedestrian; other vehicles keep the spec codes', () {
-      final List<dynamic> rows = <dynamic>[obj(1, 7, e0 + 5, n0, w: 600, d: 600, h: 1700), obj(2, 4, e0 + 9, n0)];
-      for (final int id in <int>[10, 11]) {
-        final Objects3DFrame f =
-            Objects3DSceneBuilder().vehicleFrame(vehicleId: id, status: status(), objects: rows, nowMs: now);
-        expect(f.objects.map((Objects3DObject o) => o.type.figure).toList(),
-            <Objects3DFigure>[Objects3DFigure.pedestrian, Objects3DFigure.truck],
-            reason: 'vehicle $id');
-        expect(f.objects.first.type.name, '보행자');
-      }
-      final Objects3DFrame etri =
-          Objects3DSceneBuilder().vehicleFrame(vehicleId: 60, status: status(), objects: rows, nowMs: now);
-      expect(etri.objects.map((Objects3DObject o) => o.type.code).toList(), <int>[7, 4]);
-      expect(etri.objects.last.type.figure, Objects3DFigure.pedestrian);
-    });
-
-    test('KIAPI infra 132/133/135/155 translate their codes, other infra do not', () {
+    test('every infra uses the same classes: 6 bicycle, 7 pedestrian, 4 trailer', () {
       final List<dynamic> rows = <dynamic>[
         obj(1, 6, e0 + 3, n0, w: 840, d: 2100, h: 1600),
         obj(2, 7, e0 + 6, n0, w: 700, d: 700, h: 1700),
+        obj(3, 4, e0 + 12, n0, w: 3000, d: 12500, h: 3900),
       ];
-      for (final int id in kKiapiInfraIds) {
+      for (final int id in <int>[3, 132, 135, 231]) {
         final Objects3DFrame f = Objects3DSceneBuilder().infraFrame(infraId: id, objects: rows, nowMs: now);
-        expect(f.typeCounts, <int, int>{5: 1, 4: 1}, reason: 'infra $id');
+        expect(f.typeCounts, <int, int>{6: 1, 7: 1, 4: 1}, reason: 'infra $id');
+        // the order follows the distance from the infra's own anchor, so compare by object id
+        expect(<int?, Objects3DFigure>{for (final Objects3DObject o in f.objects) o.objectId: o.type.figure},
+            <int?, Objects3DFigure>{1: Objects3DFigure.bicycle, 2: Objects3DFigure.pedestrian, 3: Objects3DFigure.trailer},
+            reason: 'infra $id');
       }
-      final Objects3DFrame other = Objects3DSceneBuilder().infraFrame(infraId: 3, objects: rows, nowMs: now);
-      expect(other.typeCounts, <int, int>{6: 1, 7: 1});
-      expect(other.objects.map((Objects3DObject o) => o.type.figure).toSet(), <Objects3DFigure>{Objects3DFigure.generic});
+    });
+
+    test('vehicles: code 7 is a pedestrian; a small code 4 (old table, e.g. ETRI 60) too', () {
+      final List<dynamic> rows = <dynamic>[
+        obj(1, 7, e0 + 5, n0, w: 600, d: 600, h: 1700),
+        obj(2, 4, e0 + 9, n0, w: 900, d: 900, h: 1700),
+      ];
+      for (final int id in <int>[10, 11, 60, 231]) {
+        final Objects3DFrame f =
+            Objects3DSceneBuilder().vehicleFrame(vehicleId: id, status: status(), objects: rows, nowMs: now);
+        expect(f.objects.map((Objects3DObject o) => o.type.code).toList(), <int>[7, 7], reason: 'vehicle $id');
+        expect(f.objects.first.type.name, '보행자');
+      }
     });
   });
 
@@ -98,7 +112,7 @@ void main() {
       final Objects3DFrame f = b.vehicleFrame(
         vehicleId: 20,
         status: status(),
-        objects: <dynamic>[obj(1, 1, e0 + 30, n0), obj(2, 4, e0, n0 + 5, h: 1700)],
+        objects: <dynamic>[obj(1, 1, e0 + 30, n0), obj(2, 7, e0, n0 + 5, w: 600, d: 600, h: 1700)],
         nowMs: now,
       );
       expect(f.session, 'vehicle:20');

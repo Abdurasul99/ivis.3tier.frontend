@@ -63,7 +63,7 @@ class DashboardFormatHelper {
         .trim();
   }
 
-  // 객체 타입(0~5) → 라벨 + 아이콘
+  // 객체 타입 → 라벨 + 아이콘 (spec 261217 classes 0-7, lib/constants/object_type_codes.dart)
   static ObjectTypeUi objectTypeUi(int? objectType) {
     final int value = objectType ?? -1;
     if (value == 0) {
@@ -79,15 +79,21 @@ class DashboardFormatHelper {
       return ObjectTypeUi(label: t('버스'), iconData: Icons.directions_bus_filled);
     }
     if (value == 4) {
-      return ObjectTypeUi(label: t('보행자'), iconData: Icons.directions_walk);
+      return ObjectTypeUi(label: t('트레일러'), iconData: Icons.rv_hookup);
     }
     if (value == 5) {
       return ObjectTypeUi(label: t('이륜차'), iconData: Icons.two_wheeler);
     }
+    if (value == 6) {
+      return ObjectTypeUi(label: t('자전거'), iconData: Icons.pedal_bike);
+    }
+    if (value == 7) {
+      return ObjectTypeUi(label: t('보행자'), iconData: Icons.directions_walk);
+    }
     return ObjectTypeUi(label: t('미확인'), iconData: Icons.question_mark);
   }
 
-  // Object type (0-5) name via t(): Korean by default, English in English mode
+  // Object type (spec 261217, 0-7) name via t(): Korean by default, English in English mode
   static String getObjectTypeNameKorean(int? type) {
     switch (type) {
       case 0:
@@ -99,9 +105,13 @@ class DashboardFormatHelper {
       case 3:
         return t('버스');
       case 4:
-        return t('보행자');
+        return t('트레일러');
       case 5:
         return t('이륜차');
+      case 6:
+        return t('자전거');
+      case 7:
+        return t('보행자');
       default:
         return t('미확인');
     }

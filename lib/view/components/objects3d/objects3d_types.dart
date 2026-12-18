@@ -1,23 +1,19 @@
 // Object types of the 3D objects view: name, colour and the figure drawn for each code.
 //
-// Codes 0-5 follow spec 260427 and use the same names and colours as the map. Codes 6-8 (and
-// any other code) from other senders are drawn as a plain box of the object's real size and
-// named by their number, so nothing is shown under a guessed name.
-//
-// KIAPI's devices send the object classes of Autoware instead (0 unknown, 1 car, 2 truck,
-// 3 bus, 4 trailer, 5 motorcycle, 6 bicycle, 7 pedestrian). Checked on their data by size and
-// speed: infra 135 code 4 = 12 m vehicles, code 6 = 0.8 x 2.1 m riders, code 7 = 0.7 x 0.7 x
-// 1.7 m walking on the crosswalks (2026-12-04); vehicles 10/11 and infra 132/133/155 send
-// 0/1/3/5/7 with code 7 = 0.5-0.6 m wide slow objects (2026-12-11). The ETRI vehicle 60 follows
-// the spec (code 4 = 0.9 m wide, standing). Their codes are turned into spec codes, so names,
-// colours, counts and the type filter are the same as for every other device.
+// Codes follow spec 261217 (lib/constants/object_type_codes.dart): the Autoware classes
+// 0 unknown, 1 car, 2 truck, 3 bus, 4 trailer, 5 two-wheeler, 6 bicycle, 7 pedestrian, the same
+// for every device and with the same names and colours as the map and the dashboard. KIAPI's data
+// matched them before the spec did (2026-12-04: code 4 = 12 m vehicles, 6 = 0.8 x 2.1 m riders,
+// 7 = people on the crosswalks). Codes 8-255 are not defined: a plain box of the object's real
+// size named by its number, so nothing is shown under a guessed name.
 
 import 'dart:ui' show Color;
 
+import '../../../constants/object_type_codes.dart';
 import '../../../i18n/app_locale.dart';
 
 /// Figure kinds known to web/objects3d/objects3d.js (sent by name).
-enum Objects3DFigure { car, truck, bus, pedestrian, twoWheeler, generic }
+enum Objects3DFigure { car, truck, bus, trailer, pedestrian, twoWheeler, bicycle, generic }
 
 class Objects3DType {
   const Objects3DType(this.code, this.nameKey, this.rgb, this.figure);
@@ -46,42 +42,31 @@ class Objects3DType {
         return const <double>[8.0, 2.5, 3.2];
       case Objects3DFigure.bus:
         return const <double>[11.0, 2.5, 3.2];
+      case Objects3DFigure.trailer:
+        return const <double>[12.5, 2.5, 3.9];
       case Objects3DFigure.pedestrian:
         return const <double>[0.6, 0.6, 1.7];
       case Objects3DFigure.twoWheeler:
         return const <double>[1.9, 0.7, 1.5];
+      case Objects3DFigure.bicycle:
+        return const <double>[1.75, 0.6, 1.7];
       case Objects3DFigure.generic:
         return const <double>[1.0, 1.0, 1.0];
     }
   }
 }
 
-/// The 9 codes shown in the legend, in code order.
+/// The 8 codes of spec 261217 shown in the legend, in code order (colours as on the map).
 final List<Objects3DType> objects3DTypes = <Objects3DType>[
-  Objects3DType(0, tKey('미확인'), 0x757575, Objects3DFigure.generic),
-  Objects3DType(1, tKey('승용차'), 0x1565C0, Objects3DFigure.car),
-  Objects3DType(2, tKey('트럭'), 0xE65100, Objects3DFigure.truck),
-  Objects3DType(3, tKey('버스'), 0x2E7D32, Objects3DFigure.bus),
-  Objects3DType(4, tKey('보행자'), 0xE8A000, Objects3DFigure.pedestrian),
-  Objects3DType(5, tKey('이륜차'), 0xC62828, Objects3DFigure.twoWheeler),
-  const Objects3DType(6, null, 0x6A1B9A, Objects3DFigure.generic),
-  const Objects3DType(7, null, 0x00838F, Objects3DFigure.generic),
-  const Objects3DType(8, null, 0x6D4C41, Objects3DFigure.generic),
+  Objects3DType(kObjectTypeUnknown, tKey('미확인'), 0x757575, Objects3DFigure.generic),
+  Objects3DType(kObjectTypeCar, tKey('승용차'), 0x1565C0, Objects3DFigure.car),
+  Objects3DType(kObjectTypeTruck, tKey('트럭'), 0xE65100, Objects3DFigure.truck),
+  Objects3DType(kObjectTypeBus, tKey('버스'), 0x2E7D32, Objects3DFigure.bus),
+  Objects3DType(kObjectTypeTrailer, tKey('트레일러'), 0x6D4C41, Objects3DFigure.trailer),
+  Objects3DType(kObjectTypeTwoWheeler, tKey('이륜차'), 0xC62828, Objects3DFigure.twoWheeler),
+  Objects3DType(kObjectTypeBicycle, tKey('자전거'), 0x6A1B9A, Objects3DFigure.bicycle),
+  Objects3DType(kObjectTypePedestrian, tKey('보행자'), 0xE8A000, Objects3DFigure.pedestrian),
 ];
-
-/// KIAPI vehicles and infra: their object codes are Autoware classes (see the top of this file).
-/// A simulator that reuses one of these ids gets the same translation of its codes.
-const Set<int> kKiapiVehicleIds = <int>{10, 11};
-const Set<int> kKiapiInfraIds = <int>{132, 133, 135, 155};
-
-/// Spec 260427 code of an Autoware class sent by KIAPI: trailer → truck, bicycle → two-wheeler,
-/// pedestrian → pedestrian; car, truck, bus, motorcycle and unknown keep their code.
-int objects3DSpecCodeOfKiapi(int code) => switch (code) {
-      4 => 2,
-      6 => 5,
-      7 => 4,
-      _ => code,
-    };
 
 /// True for the vehicles that send headings as compass bearings (0° = north, clockwise) instead
 /// of the yaw the 3D view works with (0° = east, counter-clockwise), which KIAPI and our
@@ -94,7 +79,8 @@ bool objects3DHeadingIsBearing(int vehicleId) => vehicleId >= 50 && vehicleId <=
 /// Yaw in degrees (0° = east, counter-clockwise) of a heading as the device sent it.
 double objects3DYawDeg(double heading, {required bool bearing}) => bearing ? 90 - heading : heading;
 
-/// Type of [code]; codes outside 0-8 get a grey box named by their number.
+/// Type of [code] (already passed through objectTypeCode); codes outside 0-7 get a grey box
+/// named by their number.
 Objects3DType objects3DTypeFor(int code) {
   if (code >= 0 && code < objects3DTypes.length) {
     return objects3DTypes[code];

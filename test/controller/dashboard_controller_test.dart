@@ -196,12 +196,21 @@ void main() {
       expect(ctrl.objectTypeUi(3).label, '버스');
     });
 
-    test('타입 4 → "보행자"', () {
-      expect(ctrl.objectTypeUi(4).label, '보행자');
+    // spec 261217: Autoware classes, pedestrian moved from 4 to 7
+    test('타입 4 → "트레일러"', () {
+      expect(ctrl.objectTypeUi(4).label, '트레일러');
     });
 
     test('타입 5 → "이륜차"', () {
       expect(ctrl.objectTypeUi(5).label, '이륜차');
+    });
+
+    test('타입 6 → "자전거"', () {
+      expect(ctrl.objectTypeUi(6).label, '자전거');
+    });
+
+    test('타입 7 → "보행자"', () {
+      expect(ctrl.objectTypeUi(7).label, '보행자');
     });
 
     test('알 수 없는 타입(-1) → "미확인"', () {
@@ -222,8 +231,10 @@ void main() {
       {'type': 1, 'name': '승용차'},
       {'type': 2, 'name': '트럭'},
       {'type': 3, 'name': '버스'},
-      {'type': 4, 'name': '보행자'},
+      {'type': 4, 'name': '트레일러'},
       {'type': 5, 'name': '이륜차'},
+      {'type': 6, 'name': '자전거'},
+      {'type': 7, 'name': '보행자'},
     ];
 
     for (final Map<String, dynamic> c in cases) {

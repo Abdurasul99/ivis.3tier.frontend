@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:http/http.dart' as http;
+import '../../constants/object_type_codes.dart';
 import '../../i18n/app_locale.dart';
 import '../../model/infra_model.dart';
 import '../../model/object_model.dart';
@@ -194,23 +195,32 @@ class _InfraSnapshot {
   });
 }
 
-/// Icon, filter and count bucket of an object type on the map. Codes outside the spec table
-/// (KIAPI already sends 7) count as 미확인 (0), not as the last spec type (5, 이륜차).
+/// Icon, filter and count bucket of an object type on the map: the spec 261217 classes 0-7
+/// (lib/constants/object_type_codes.dart); codes the spec does not define count as 미확인 (0).
 int mapObjectTypeBucket(int objectType) =>
-    (objectType >= 0 && objectType <= 5) ? objectType : 0;
+    (objectType >= 0 && objectType <= kObjectTypeMax) ? objectType : 0;
+
+/// Map bucket of one object: its code as shown (objectTypeCode: an old-table pedestrian sent as
+/// a small code 4 becomes 7), then the bucket.
+int mapObjectTypeOf(DetectedObject object) => mapObjectTypeBucket(
+    objectTypeCode(object.objectType, widthMm: object.width, depthMm: object.depth));
 
 Color getObjectTypeColor(int t) {
   switch (t) {
-    case 1:
+    case kObjectTypeCar:
       return const Color(0xFF1565C0);
-    case 2:
+    case kObjectTypeTruck:
       return const Color(0xFFE65100);
-    case 3:
+    case kObjectTypeBus:
       return const Color(0xFF2E7D32);
-    case 4:
-      return const Color(0xFFE8A000);
-    case 5:
+    case kObjectTypeTrailer:
+      return const Color(0xFF6D4C41);
+    case kObjectTypeTwoWheeler:
       return const Color(0xFFC62828);
+    case kObjectTypeBicycle:
+      return const Color(0xFF6A1B9A);
+    case kObjectTypePedestrian:
+      return const Color(0xFFE8A000);
     default:
       return const Color(0xFF757575);
   }
@@ -218,16 +228,20 @@ Color getObjectTypeColor(int t) {
 
 String getObjectTypeName(int type) {
   switch (type) {
-    case 1:
+    case kObjectTypeCar:
       return t('승용차');
-    case 2:
+    case kObjectTypeTruck:
       return t('트럭');
-    case 3:
+    case kObjectTypeBus:
       return t('버스');
-    case 4:
-      return t('보행자');
-    case 5:
+    case kObjectTypeTrailer:
+      return t('트레일러');
+    case kObjectTypeTwoWheeler:
       return t('이륜차');
+    case kObjectTypeBicycle:
+      return t('자전거');
+    case kObjectTypePedestrian:
+      return t('보행자');
     default:
       return t('미확인');
   }
@@ -236,16 +250,20 @@ String getObjectTypeName(int type) {
 // Localized via t() (Korean by default).
 String getObjectTypeNameKorean(int type) {
   switch (type) {
-    case 1:
+    case kObjectTypeCar:
       return t('승용차');
-    case 2:
+    case kObjectTypeTruck:
       return t('트럭');
-    case 3:
+    case kObjectTypeBus:
       return t('버스');
-    case 4:
-      return t('보행자');
-    case 5:
+    case kObjectTypeTrailer:
+      return t('트레일러');
+    case kObjectTypeTwoWheeler:
       return t('이륜차');
+    case kObjectTypeBicycle:
+      return t('자전거');
+    case kObjectTypePedestrian:
+      return t('보행자');
     default:
       return t('미확인');
   }
@@ -253,16 +271,20 @@ String getObjectTypeNameKorean(int type) {
 
 String getObjectTypeEmoji(int t) {
   switch (t) {
-    case 1:
+    case kObjectTypeCar:
       return '\u{1F697}';
-    case 2:
+    case kObjectTypeTruck:
       return '\u{1F69A}';
-    case 3:
+    case kObjectTypeBus:
       return '\u{1F68C}';
-    case 4:
-      return '\u{1F6B6}';
-    case 5:
+    case kObjectTypeTrailer:
+      return '\u{1F69B}';
+    case kObjectTypeTwoWheeler:
       return '\u{1F3CD}';
+    case kObjectTypeBicycle:
+      return '\u{1F6B2}';
+    case kObjectTypePedestrian:
+      return '\u{1F6B6}';
     default:
       return '\u2753';
   }
@@ -270,16 +292,20 @@ String getObjectTypeEmoji(int t) {
 
 double getObjectTypeHue(int t) {
   switch (t) {
-    case 1:
+    case kObjectTypeCar:
       return BitmapDescriptor.hueAzure;
-    case 2:
+    case kObjectTypeTruck:
       return BitmapDescriptor.hueOrange;
-    case 3:
+    case kObjectTypeBus:
       return BitmapDescriptor.hueGreen;
-    case 4:
-      return BitmapDescriptor.hueYellow;
-    case 5:
+    case kObjectTypeTrailer:
+      return BitmapDescriptor.hueViolet;
+    case kObjectTypeTwoWheeler:
       return BitmapDescriptor.hueRed;
+    case kObjectTypeBicycle:
+      return BitmapDescriptor.hueMagenta;
+    case kObjectTypePedestrian:
+      return BitmapDescriptor.hueYellow;
     default:
       return BitmapDescriptor.hueRose;
   }
@@ -287,16 +313,20 @@ double getObjectTypeHue(int t) {
 
 String getObjectTypeShortLabel(int type) {
   switch (type) {
-    case 1:
+    case kObjectTypeCar:
       return t('승용차');
-    case 2:
+    case kObjectTypeTruck:
       return t('트럭');
-    case 3:
+    case kObjectTypeBus:
       return t('버스');
-    case 4:
-      return t('보행자');
-    case 5:
+    case kObjectTypeTrailer:
+      return t('트레일러');
+    case kObjectTypeTwoWheeler:
       return t('이륜차');
+    case kObjectTypeBicycle:
+      return t('자전거');
+    case kObjectTypePedestrian:
+      return t('보행자');
     default:
       return t('미확인');
   }
@@ -342,7 +372,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
 
   bool _disposed = false;
   bool _realtimeEnabled = true;
-  final Set<int> _visibleObjectTypes = <int>{0, 1, 2, 3, 4, 5};
+  final Set<int> _visibleObjectTypes = <int>{for (int t = 0; t <= kObjectTypeMax; t++) t};
   bool _isSidePanelCollapsed = false;
   // 감지 객체 마커 표시 여부 (ON/OFF 버튼으로 제어)
   bool _showDetectedObjects = true;
@@ -3254,7 +3284,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
           );
           if (rawResolvedObjectPos == null) continue;
 
-          final int oType = obj.objectType ?? 0;
+          final int oType = mapObjectTypeOf(obj);
           if (!_isObjectTypeVisible(oType)) continue;
 
           final String trackingKey = _vehicleObjectTrackingKey(vid, obj, oi);
@@ -3431,7 +3461,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
         );
         if (rawResolvedObjectPos == null) continue;
 
-        final int oType = obj.objectType ?? 0;
+        final int oType = mapObjectTypeOf(obj);
         if (!_isObjectTypeVisible(oType)) continue;
         final String trackingKey = _infraObjectTrackingKey(obj, i);
         final ObjectTrackingData? objectTracking = _trackedObjects[trackingKey];
@@ -4876,6 +4906,59 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
         Offset(cx + 10 * sc, cy - 2 * sc), framePaint);
   }
 
+  // tractor cab in front of a long box trailer, six wheels
+  void _paintObjectTrailerGlyph(Canvas c, double s) {
+    final double cx = s / 2;
+    final double cy = s / 2;
+    final double sc = s / 48;
+    final Paint p = Paint()..color = Colors.white;
+    c.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(cx - 3 * sc, cy - 2 * sc), width: 20 * sc, height: 12 * sc),
+        Radius.circular(1.2 * sc),
+      ),
+      p,
+    );
+    c.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(cx + 11 * sc, cy + 1 * sc), width: 6 * sc, height: 10 * sc),
+        Radius.circular(1.8 * sc),
+      ),
+      p,
+    );
+    c.drawRect(
+        Rect.fromCenter(center: Offset(cx + 11.5 * sc, cy - 1.5 * sc), width: 3.5 * sc, height: 3.5 * sc),
+        Paint()..color = const Color(0x44000000));
+    final Paint wp = Paint()..color = const Color(0x77000000);
+    for (final double x in <double>[-10, -6, 9]) {
+      c.drawCircle(Offset(cx + x * sc, cy + 7 * sc), 2.2 * sc, wp);
+    }
+  }
+
+  // two thin wheels, diamond frame, rider's head
+  void _paintObjectBicycleGlyph(Canvas c, double s) {
+    final double cx = s / 2;
+    final double cy = s / 2;
+    final double sc = s / 48;
+    final Paint stroke = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2 * sc
+      ..strokeCap = StrokeCap.round;
+    c.drawCircle(Offset(cx - 8 * sc, cy + 6 * sc), 5.5 * sc, stroke);
+    c.drawCircle(Offset(cx + 8 * sc, cy + 6 * sc), 5.5 * sc, stroke);
+    final Path frame = Path()
+      ..moveTo(cx - 8 * sc, cy + 6 * sc)
+      ..lineTo(cx - 1 * sc, cy + 6 * sc)
+      ..lineTo(cx + 5 * sc, cy - 2 * sc)
+      ..lineTo(cx - 3 * sc, cy - 2 * sc)
+      ..close()
+      ..moveTo(cx + 5 * sc, cy - 2 * sc)
+      ..lineTo(cx + 8 * sc, cy + 6 * sc);
+    c.drawPath(frame, stroke);
+    c.drawCircle(Offset(cx + 1 * sc, cy - 10 * sc), 3 * sc, Paint()..color = Colors.white);
+  }
+
   void _paintObjectUnknownGlyph(Canvas c, double s) {
     _paintText(c, s, '?', max(14, s * 0.50), Colors.white);
   }
@@ -4891,11 +4974,17 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
       case 3:
         _paintObjectBusGlyph(c, s);
         break;
-      case 4:
-        _paintObjectPedestrianGlyph(c, s);
+      case kObjectTypeTrailer:
+        _paintObjectTrailerGlyph(c, s);
         break;
-      case 5:
+      case kObjectTypeTwoWheeler:
         _paintObjectMotorcycleGlyph(c, s);
+        break;
+      case kObjectTypeBicycle:
+        _paintObjectBicycleGlyph(c, s);
+        break;
+      case kObjectTypePedestrian:
+        _paintObjectPedestrianGlyph(c, s);
         break;
       default:
         _paintObjectUnknownGlyph(c, s);
@@ -4949,7 +5038,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
       // zoom 15 → ~27px, zoom 17 → ~36px(clamp), max 36px
       final int oPx = (sizePx * 0.62).round().clamp(20, 36);
       final Map<int, BitmapDescriptor> icons = <int, BitmapDescriptor>{};
-      for (int t = 0; t <= 5; t++) {
+      for (int t = 0; t <= kObjectTypeMax; t++) {
         final Color typeColor = getObjectTypeColor(t);
         icons[t] = await _canvasMarker(
           sizePx: oPx,
@@ -5048,7 +5137,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
     } catch (_) {
       if (_disposed || !mounted) return;
       final Map<int, BitmapDescriptor> fallback = <int, BitmapDescriptor>{};
-      for (int t = 0; t <= 5; t++) {
+      for (int t = 0; t <= kObjectTypeMax; t++) {
         fallback[t] =
             BitmapDescriptor.defaultMarkerWithHue(getObjectTypeHue(t));
       }
@@ -5148,7 +5237,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
       }
 
       _objectIcons = <int, BitmapDescriptor>{};
-      for (int t = 0; t <= 5; t++) {
+      for (int t = 0; t <= kObjectTypeMax; t++) {
         final Color typeColor = getObjectTypeColor(t);
         _objectIcons[t] = await _canvasMarker(
             sizePx: _objectIconSizePx,
@@ -5188,7 +5277,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
       _infraOfflineSelectedIcon =
           BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure);
       _objectIcons = <int, BitmapDescriptor>{};
-      for (int t = 0; t <= 5; t++) {
+      for (int t = 0; t <= kObjectTypeMax; t++) {
         _objectIcons[t] =
             BitmapDescriptor.defaultMarkerWithHue(getObjectTypeHue(t));
       }
@@ -6169,7 +6258,7 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
   Map<int, int> _countObjectTypes(List<DetectedObject> objects) {
     final Map<int, int> counts = <int, int>{};
     for (final DetectedObject object in objects) {
-      final int type = mapObjectTypeBucket(object.objectType ?? 0);
+      final int type = mapObjectTypeOf(object);
       counts[type] = (counts[type] ?? 0) + 1;
     }
     return counts;
@@ -6940,12 +7029,14 @@ class InfraVehicleMapPanelState extends State<InfraVehicleMapPanel>
     ];
 
     final List<Widget> objectBadges = <Widget>[
-      buildTypeBadge(type: 1, icon: Icons.directions_car),
-      buildTypeBadge(type: 2, icon: Icons.local_shipping),
-      buildTypeBadge(type: 3, icon: Icons.directions_bus),
-      buildTypeBadge(type: 4, icon: Icons.directions_walk),
-      buildTypeBadge(type: 5, icon: Icons.two_wheeler),
-      buildTypeBadge(type: 0, icon: Icons.help_outline),
+      buildTypeBadge(type: kObjectTypeCar, icon: Icons.directions_car),
+      buildTypeBadge(type: kObjectTypeTruck, icon: Icons.local_shipping),
+      buildTypeBadge(type: kObjectTypeBus, icon: Icons.directions_bus),
+      buildTypeBadge(type: kObjectTypeTrailer, icon: Icons.rv_hookup),
+      buildTypeBadge(type: kObjectTypeTwoWheeler, icon: Icons.two_wheeler),
+      buildTypeBadge(type: kObjectTypeBicycle, icon: Icons.pedal_bike),
+      buildTypeBadge(type: kObjectTypePedestrian, icon: Icons.directions_walk),
+      buildTypeBadge(type: kObjectTypeUnknown, icon: Icons.help_outline),
     ];
 
     return Container(

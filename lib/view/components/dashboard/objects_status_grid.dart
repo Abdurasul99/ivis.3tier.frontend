@@ -1,12 +1,13 @@
 // objects_status_grid.dart
 // ── 객체 현황 PlutoGrid 패널 ─────────────────────────────────────────────────
 // DashboardController.objectsStatusItems 를 직접 PlutoGrid 테이블로 표시한다.
-// object_type 컬럼은 아이콘 renderer로 표시.
+// object_type 컬럼은 아이콘 renderer로 표시 (spec 261217 classes 0-7, lib/constants/object_type_codes.dart).
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:pluto_grid/pluto_grid.dart';
 
+import '../../../constants/object_type_codes.dart';
 import '../../../i18n/app_locale.dart';
 import '../../../model/object_model.dart';
 import '../../../viewmodel/controller/dashboard_controller.dart';
@@ -32,8 +33,10 @@ class _ObjectsStatusGridState extends State<ObjectsStatusGrid> {
         t('승용차'),
         t('트럭'),
         t('버스'),
-        t('보행자'),
+        t('트레일러'),
         t('이륜차'),
+        t('자전거'),
+        t('보행자'),
       ];
 
   // Source kind labels (short English form for the narrow pill column).
@@ -44,16 +47,21 @@ class _ObjectsStatusGridState extends State<ObjectsStatusGrid> {
     Icons.directions_car,
     Icons.local_shipping,
     Icons.directions_bus,
-    Icons.directions_walk,
+    Icons.rv_hookup,
     Icons.two_wheeler,
+    Icons.pedal_bike,
+    Icons.directions_walk,
   ];
+  // same colours as the map and the 3D view
   static const List<Color> _typeColors = <Color>[
     Color(0xFF757575),
     Color(0xFF1976D2),
     Color(0xFFE65100),
     Color(0xFF2E7D32),
-    Color(0xFF6A1B9A),
+    Color(0xFF6D4C41),
     Color(0xFFC62828),
+    Color(0xFF6A1B9A),
+    Color(0xFFE8A000),
   ];
 
   Color _sourceKindColor(String label) {
@@ -297,7 +305,10 @@ class _ObjectsStatusGridState extends State<ObjectsStatusGrid> {
     String fmt(double? v) => v != null ? v.toStringAsFixed(2) : '';
 
     return items.map((DetectedObject obj) {
-      final int typeVal = obj.objectType ?? -1;
+      // the code as shown everywhere: an old-table pedestrian (small code 4) counts as 7
+      final int typeVal = obj.objectType == null
+          ? -1
+          : objectTypeCode(obj.objectType, widthMm: obj.width, depthMm: obj.depth);
       final bool valid = typeVal >= 0 && typeVal < _typeLabels.length;
       final String normalizedSourceKind =
           (obj.sourceKind ?? '').trim().toLowerCase();

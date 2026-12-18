@@ -12,6 +12,7 @@ import 'package:pluto_grid/pluto_grid.dart';
 
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../constants/object_type_codes.dart';
 import '../../i18n/app_locale.dart';
 import '../../model/object_model.dart';
 import '../../view/components/dashboard/objects_status_grid.dart';
@@ -732,12 +733,19 @@ class _TabDashboardState extends State<TabDashboard>
     required Map<String, dynamic> obj,
     required List<String> fields,
   }) {
-    final int objectTypeValue =
+    final int rawObjectType =
         _controller.parseIntOrFallback(obj['object_type'], -1);
+    // spec 261217 code as shown everywhere (an old-table pedestrian, small code 4, counts as 7)
+    final int objectTypeValue = rawObjectType < 0
+        ? rawObjectType
+        : objectTypeCode(rawObjectType,
+            widthMm: double.tryParse('${obj['width'] ?? ''}'),
+            depthMm: double.tryParse('${obj['depth'] ?? ''}'));
     final ObjectTypeUi typeUi = _controller.objectTypeUi(objectTypeValue);
+    // same colours as the map and the 3D view
     const List<Color> typeColors = <Color>[
-      Color(0xFF757575), Color(0xFF1565C0), Color(0xFFE65100),
-      Color(0xFF2E7D32), Color(0xFF6A1B9A), Color(0xFFC62828),
+      Color(0xFF757575), Color(0xFF1565C0), Color(0xFFE65100), Color(0xFF2E7D32),
+      Color(0xFF6D4C41), Color(0xFFC62828), Color(0xFF6A1B9A), Color(0xFFE8A000),
     ];
     final Color typeColor = objectTypeValue >= 0 &&
             objectTypeValue < typeColors.length

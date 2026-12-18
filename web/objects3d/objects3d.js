@@ -75,7 +75,7 @@ const FLIP_WITHIN_MS = 2500;
 // A vehicle moving at least this fast (m/s, over at least FACE_MIN_M) faces where it goes.
 const FACE_MIN_MPS = 4;
 const FACE_MIN_M = 1;
-const VEHICLE_FIGS = new Set(['car', 'truck', 'bus', 'twoWheeler']);
+const VEHICLE_FIGS = new Set(['car', 'truck', 'bus', 'trailer', 'twoWheeler', 'bicycle']);
 // A person cannot turn around within this time; a reversal that fast is a sensor flip.
 const PERSON_FLIP_WITHIN_MS = 300;
 
@@ -582,7 +582,7 @@ function flatMaterial(key, color, opacity, extra = {}) {
 // ── object colours ──────────────────────────────────────────────────────────
 // The sensors do not report colours: every type is drawn in the colours of its reference
 // photos. A car is one of four sedans picked from the object id, in that sedan's colour.
-const TYPE_PAINTS = { truck: '#eceef0', bus: '#36962c', twoWheeler: '#a3121b' };
+const TYPE_PAINTS = { truck: '#eceef0', bus: '#36962c', trailer: '#1f5fa8', twoWheeler: '#a3121b', bicycle: '#1d7a8c' };
 const WALKER = { shirt: '#2b4c8c', pants: '#2c2e33', skin: '#c99a78', hair: '#2e241f' };
 const RIDER = { shirt: '#1f2124', pants: '#1b1c1f', skin: '#c99a78', hair: '#2e241f', helmet: '#141518' };
 
@@ -1967,6 +1967,126 @@ function buildMotorcycle(len) {
   return scaleParts(kit.build({ crease: 40 }), len / 2.1);
 }
 
+// Tractor with a box semi-trailer (spec 261217 type 4; KIAPI's are about 12.5 x 3 x 3.9 m): a
+// cab-over tractor in the type colour and a white box trailer resting on it, built to the measured
+// length, width and height. Front = +x, ground y = 0, metres.
+function buildTrailer(L, W, H) {
+  const kit = new Kit();
+  const f = L / 2;
+  const rr = -L / 2;
+  const half = W / 2;
+  const r = 0.5; // wheel radius
+  const cabLen = 2.3;
+  const cabBack = f - cabLen;
+  const cabTop = Math.min(3.25, H - 0.25);
+  const cabBottom = 1.0;
+  const cabH = cabTop - cabBottom;
+
+  // cab: body, windscreen, side windows, grille, bumper, steps, lamps, mirrors, roof spoiler
+  kit.add('paint', subdivide(new THREE.BoxGeometry(cabLen, cabH, W), 0.4), at(f - cabLen / 2, cabBottom + cabH / 2, 0));
+  kit.add('paint', new THREE.BoxGeometry(cabLen - 0.5, 0.45, W - 0.2), at(f - cabLen / 2 - 0.2, cabTop + 0.22, 0, 0, 0, 0.08));
+  kit.add('glass', new THREE.BoxGeometry(0.02, cabH * 0.38, W - 0.24), at(f + 0.006, cabBottom + cabH * 0.7, 0));
+  kit.add('gloss', new THREE.BoxGeometry(0.02, cabH * 0.3, W * 0.62), at(f + 0.006, cabBottom + cabH * 0.28, 0));
+  kit.add('trim', new THREE.BoxGeometry(0.28, 0.42, W + 0.02), at(f - 0.13, 0.78, 0));
+  kit.add('trim', new THREE.BoxGeometry(cabLen - 0.4, 0.5, W - 0.06), at(f - cabLen / 2, 0.72, 0));
+  kit.add('plate', new THREE.BoxGeometry(0.012, 0.11, 0.34), at(f + 0.01, 0.75, 0));
+  for (const sg of [-1, 1]) {
+    const z = sg * (half + 0.004);
+    kit.add('sideGlass', new THREE.BoxGeometry(0.85, cabH * 0.34, 0.01), at(f - 0.55, cabBottom + cabH * 0.7, z));
+    kit.add('trim', new THREE.BoxGeometry(0.5, 0.06, 0.02), at(f - 0.6, 0.55, z));
+    kit.add('lightW', new THREE.BoxGeometry(0.02, 0.14, 0.34), at(f + 0.012, 0.82, sg * (half - 0.32)));
+    kit.add('lightA', new THREE.BoxGeometry(0.02, 0.08, 0.12), at(f + 0.012, 0.98, sg * (half - 0.12)));
+    barBetween(kit, 'trim', V(f - 0.15, cabBottom + cabH * 0.62, sg * (half - 0.02)), V(f - 0.05, cabBottom + cabH * 0.66, sg * (half + 0.2)), 0.03, 0.03);
+    kit.add('trim', new THREE.BoxGeometry(0.06, 0.42, 0.14), at(f - 0.05, cabBottom + cabH * 0.62, sg * (half + 0.24)));
+  }
+
+  // tractor chassis behind the cab with the fifth-wheel plate under the trailer
+  const tractorEnd = cabBack - 3.6;
+  for (const sg of [-1, 1]) kit.add('trim', new THREE.BoxGeometry(f - tractorEnd - 0.2, 0.22, 0.08), at((f + tractorEnd) / 2, 0.88, sg * 0.42));
+  kit.add('steel', new THREE.BoxGeometry(1.1, 0.12, 1.4), at(cabBack - 1.9, 1.08, 0));
+  kit.add('trim', new THREE.BoxGeometry(0.5, 0.45, 0.5), at(cabBack - 0.45, 0.95, -(half - 0.35)));
+
+  // box semi-trailer: body with a colour band, corner posts, rear doors, lamps, under-run bar,
+  // chassis rails and landing legs
+  const boxFront = cabBack - 0.45;
+  const boxBottom = 1.25;
+  const boxLen = boxFront - rr;
+  const boxMid = (boxFront + rr) / 2;
+  kit.add('white', subdivide(new THREE.BoxGeometry(boxLen, H - boxBottom, W), 1.0), at(boxMid, boxBottom + (H - boxBottom) / 2, 0));
+  for (const sg of [-1, 1]) {
+    kit.add('paint', new THREE.BoxGeometry(boxLen - 0.1, 0.14, 0.01), at(boxMid, boxBottom + 0.22, sg * (half + 0.006)));
+    for (const x of [boxFront - 0.04, rr + 0.04]) kit.add('alu', new THREE.BoxGeometry(0.08, H - boxBottom, 0.04), at(x, boxBottom + (H - boxBottom) / 2, sg * (half - 0.01)));
+    kit.add('lightR', new THREE.BoxGeometry(0.02, 0.12, 0.22), at(rr - 0.012, 1.0, sg * (half - 0.25)));
+    kit.add('lightA', new THREE.BoxGeometry(0.02, 0.1, 0.1), at(rr - 0.012, 1.0, sg * (half - 0.45)));
+    kit.add('trim', new THREE.BoxGeometry(boxLen - 0.6, 0.18, 0.08), at(boxMid - 0.3, 1.12, sg * 0.45));
+    kit.add('steel', new THREE.BoxGeometry(0.12, 0.65, 0.12), at(boxFront - 2.2, 0.72, sg * (half - 0.4)));
+  }
+  kit.add('trim', new THREE.BoxGeometry(0.01, H - boxBottom - 0.1, 0.02), at(rr - 0.006, boxBottom + (H - boxBottom) / 2, 0));
+  kit.add('trim', new THREE.BoxGeometry(0.1, 0.12, W - 0.2), at(rr + 0.15, 0.5, 0));
+  kit.add('plate', new THREE.BoxGeometry(0.012, 0.11, 0.34), at(rr - 0.01, 0.8, 0));
+
+  // wheels: steered front axle, two drive axles under the trailer nose, two or three trailer axles
+  const axles = [f - 1.25, cabBack - 1.55, cabBack - 2.85, rr + 1.3, rr + 2.6];
+  if (L >= 12) axles.push(rr + 3.9);
+  axles.forEach((x, i) => {
+    for (const sg of [-1, 1]) addWheel(kit, x, sg * (half - (i === 0 ? 0.2 : 0.3)), r, i === 0 ? 0.32 : 0.55, 'rimSteel', sg);
+  });
+  return kit.build({ crease: 35 });
+}
+
+// Bicycle with its rider (spec 261217 type 6), 1.75 m long, wheelbase 1.05 m: frame in the type
+// colour, thin tyres, the rider in everyday clothes with a helmet, leaning forward to the bars.
+function buildBicycle(len) {
+  const kit = new Kit();
+  const r = 0.34;
+  const fx = 0.53;
+  const rx = -0.52;
+  for (const x of [fx, rx]) {
+    kit.add('tire', tireGeometry(r, 0.045), at(x, r, 0));
+    const spokes = new THREE.CircleGeometry(r * 0.9, 20);
+    kit.add('alu', spokes, at(x, r, 0.012));
+    kit.add('alu', spokes, at(x, r, -0.012, 0, Math.PI, 0));
+  }
+  const bb = V(0, 0.3, 0);
+  const seat = V(-0.15, 0.85, 0);
+  const head = V(0.4, 0.86, 0);
+  const headLow = V(0.43, 0.7, 0);
+  roundBetween(kit, 'paint', bb, seat, 0.022);
+  roundBetween(kit, 'paint', seat, head, 0.02);
+  roundBetween(kit, 'paint', bb, headLow, 0.024);
+  roundBetween(kit, 'paint', head, headLow, 0.024);
+  for (const z of [-0.04, 0.04]) {
+    roundBetween(kit, 'paint', V(bb.x, bb.y, z), V(rx, r, z), 0.012);
+    roundBetween(kit, 'paint', V(seat.x, seat.y - 0.05, z), V(rx, r, z), 0.012);
+    roundBetween(kit, 'trim', V(headLow.x, headLow.y, z), V(fx, r, z), 0.013);
+  }
+  roundBetween(kit, 'trim', V(0.4, 0.86, 0), V(0.36, 1.0, 0), 0.015);
+  roundBetween(kit, 'trim', V(0.36, 1.0, -0.26), V(0.36, 1.0, 0.26), 0.014, false);
+  kit.add('trim', new THREE.BoxGeometry(0.26, 0.05, 0.13), at(-0.17, 0.9, 0));
+  kit.add('trim', new THREE.CylinderGeometry(0.09, 0.09, 0.02, 18), at(0, 0.3, 0.06, Math.PI / 2, 0, 0));
+
+  // rider: torso leaning forward, arms to the bars, legs to the pedals, helmet
+  const torso = new THREE.CapsuleGeometry(0.15, 0.32, 6, 14).scale(0.8, 1, 1.2);
+  kit.add('shirt', torso, at(-0.02, 1.22, 0, 0, 0, -0.62));
+  for (const sg of [-1, 1]) {
+    const shoulder = V(0.12, 1.38, sg * 0.19);
+    const hand = V(0.36, 1.01, sg * 0.24);
+    roundBetween(kit, 'shirt', shoulder, V(0.25, 1.17, sg * 0.23), 0.05);
+    roundBetween(kit, 'skin', V(0.25, 1.17, sg * 0.23), hand, 0.04);
+    const hip = V(-0.15, 0.95, sg * 0.11);
+    const knee = V(0.12, 0.7, sg * 0.13);
+    const foot = V(0.02 + sg * 0.07, 0.24 + sg * 0.08, sg * 0.13);
+    roundBetween(kit, 'pants', hip, knee, 0.07);
+    roundBetween(kit, 'pants', knee, foot, 0.055);
+    kit.add('trim', new THREE.BoxGeometry(0.22, 0.08, 0.09), at(foot.x + 0.04, foot.y - 0.03, foot.z));
+  }
+  roundBetween(kit, 'skin', V(0.2, 1.45, 0), V(0.24, 1.52, 0), 0.05);
+  kit.add('skin', new THREE.SphereGeometry(0.11, 14, 10), at(0.28, 1.6, 0));
+  kit.add('helmet', new THREE.SphereGeometry(0.13, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), at(0.28, 1.62, 0, 0, 0, 0, 1.15, 0.9, 1.0));
+
+  return scaleParts(kit.build({ crease: 40 }), len / 1.75);
+}
+
 // A type without a known shape: a see-through box of the measured size, outlined.
 // Plain silhouette while a photo model is on its way: shared unit geometries scaled per object
 // and one matte material, so it costs nothing to build.
@@ -2353,6 +2473,17 @@ function objectFigure(o, look) {
       if (pm) return pm;
       const len = Number(q(clamp(o.l, 1.7, 2.4)));
       return { kind: 'model', key: `moto:${len}`, make: () => buildMotorcycle(len), height: (1.65 * len) / 2.1, foot: [len, 0.8] };
+    }
+    case 'trailer': {
+      // spec 261217 type 4: tractor with a box semi-trailer, drawn at the measured size
+      const l = Number(q(clamp(o.l, 10, 18)));
+      const w = Number(q(clamp(o.w, 2.3, 2.6)));
+      const h = Number(q(clamp(o.h, 3.4, 4.2)));
+      return { kind: 'model', key: `trailer:${l}:${w}:${h}`, make: () => buildTrailer(l, w, h), height: h, foot: [l, w] };
+    }
+    case 'bicycle': {
+      const len = Number(q(clamp(o.l, 1.5, 2.2)));
+      return { kind: 'model', key: `bike:${len}`, make: () => buildBicycle(len), height: len, foot: [len, 0.6] }; // rider ~1.75 m at 1.75 m length
     }
     default: {
       // the outline in 0.5 m steps: one cached outline per step, not per measured size
