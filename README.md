@@ -84,9 +84,29 @@ web/                   index.html
 - 운영 환경에서는 HTTPS / WSS 를 사용하고, 서버 포트는 허용된 IP 에서만 접속되도록 방화벽(보안 그룹)으로 제한합니다.
 
  참고
-- 데이터는 프로토콜 명세 260427 기준입니다. 장치 번호 0 도 실제 장치입니다.
+- 데이터는 프로토콜 명세 260427 기준이며, 객체 타입은 명세 261217을 따릅니다 (아래 "객체 타입" 참고). 장치 번호 0 도 실제 장치입니다.
 - 속도는 `velocity_kph`(= mps × 3.6)를 사용합니다. 7번 필드는 이벤트 코드(0~9)이며 속도가 아닙니다.
 - 화면 언어: 기본 한국어, 영어 지원.
+
+## 객체 타입 (명세 261217)
+
+2026-12-18부터 객체 타입은 명세 261217(Autoware ObjectClassification 번호)을 따릅니다. 차량·인프라 모든 장치에 같은 표를 적용합니다.
+프론트엔드의 3D 화면은 아래 객체를 타입별 3D 모델로 보여 주고, 지도와 대시보드는 같은 이름·색·아이콘을 씁니다.
+
+| 코드 | 이름 | 3D 화면 | 지도·대시보드 |
+|---|---|---|---|
+| 0 | 미확인 | 회색 상자 | ? 아이콘 |
+| 1 | 승용차 | 승용차 | 승용차 |
+| 2 | 트럭 | 트럭 (Porter) | 트럭 |
+| 3 | 버스 | 버스 | 버스 |
+| 4 | 트레일러 | 트랙터 + 세미트레일러 (실제 길이) | 트레일러 |
+| 5 | 이륜차 | 오토바이 | 이륜차 |
+| 6 | 자전거 | 자전거 | 자전거 |
+| 7 | 보행자 | 보행자 | 보행자 |
+
+- 이전 명세 260427과 달라진 점: 코드 4는 보행자 → 트레일러, 보행자는 7, 6(자전거)·7(보행자)이 새로 정의되었습니다.
+- 아직 이전 표로 보내는 장치(예: ETRI 차량 60)를 위해, 길이와 너비가 모두 1.5 m 미만인 타입 4 객체는 보행자로 표시합니다.
+- 코드 위치: `lib/constants/object_type_codes.dart` (`objectTypeCode()`), 3D `lib/view/components/objects3d/objects3d_types.dart`, 지도 `lib/view/components/infra_vehicle_map.dart`, 대시보드 `lib/view/components/dashboard/objects_status_grid.dart`.
 
 
 
@@ -175,6 +195,27 @@ Security
 - In production use HTTPS / WSS, and restrict the server ports to allowed IPs with a firewall (security group).
 
 Notes
-- Data follows protocol spec 260427. Device number 0 is a real device.
+- Data follows protocol spec 260427; object types follow spec 261217 (see "Object types" below). Device number 0 is a real device.
 - Speed comes from `velocity_kph` (= mps × 3.6). Field 7 is an event code (0–9), not a speed.
 - UI language: Korean by default, English supported.
+
+### Object types (spec 261217)
+
+Since 2026-12-18 object types follow spec 261217 (Autoware ObjectClassification numbers). The same table applies to every device, vehicle and infra.
+The frontend 3D view draws these objects with a 3D model per type; the map and the dashboard use the same names, colours and icons.
+
+| Code | Name | 3D view | Map / dashboard |
+|---|---|---|---|
+| 0 | Unknown (미확인) | grey box | ? icon |
+| 1 | Car (승용차) | car | car |
+| 2 | Truck (트럭) | truck (Porter) | truck |
+| 3 | Bus (버스) | bus | bus |
+| 4 | Trailer (트레일러) | tractor + semi-trailer, at the measured length | trailer |
+| 5 | Two-wheeler (이륜차) | motorcycle | two-wheeler |
+| 6 | Bicycle (자전거) | bicycle | bicycle |
+| 7 | Pedestrian (보행자) | pedestrian | pedestrian |
+
+- Changed from spec 260427: code 4 was pedestrian and is now trailer; pedestrians are 7; codes 6 (bicycle) and 7 (pedestrian) are new.
+- For senders still on the old table (e.g. ETRI vehicle 60), a code-4 object shorter and narrower than 1.5 m is shown as a pedestrian.
+- Code: `lib/constants/object_type_codes.dart` (`objectTypeCode()`), 3D `lib/view/components/objects3d/objects3d_types.dart`, map `lib/view/components/infra_vehicle_map.dart`, dashboard `lib/view/components/dashboard/objects_status_grid.dart`.
+
