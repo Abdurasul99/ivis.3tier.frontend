@@ -262,6 +262,7 @@ class Objects3DPanelState extends State<Objects3DPanel> {
       'live': false,
       'cameras': <Map<String, String>>[
         <String, String>{'id': 'chase', 'label': t('뒤에서')},
+        <String, String>{'id': 'all', 'label': t('전체 보기')},
         <String, String>{'id': 'top', 'label': t('위에서')},
         <String, String>{'id': 'orbit', 'label': t('자유 시점')},
       ],
@@ -309,6 +310,7 @@ class Objects3DPanelState extends State<Objects3DPanel> {
           : l10n('기록 재생 $speed · $when', 'Replay $speed · $when'),
       'live': false,
       'cameras': <Map<String, String>>[
+        <String, String>{'id': 'all', 'label': t('전체 보기')},
         <String, String>{'id': 'orbit', 'label': t('자유 시점')},
         <String, String>{'id': 'top', 'label': t('위에서')},
       ],
@@ -530,10 +532,12 @@ class Objects3DPanelState extends State<Objects3DPanel> {
         : _isVehicle
             ? <Map<String, String>>[
                 <String, String>{'id': 'chase', 'label': t('뒤에서')},
+                <String, String>{'id': 'all', 'label': t('전체 보기')},
                 <String, String>{'id': 'top', 'label': t('위에서')},
                 <String, String>{'id': 'orbit', 'label': t('자유 시점')},
               ]
             : <Map<String, String>>[
+                <String, String>{'id': 'all', 'label': t('전체 보기')},
                 <String, String>{'id': 'orbit', 'label': t('자유 시점')},
                 <String, String>{'id': 'top', 'label': t('위에서')},
               ];

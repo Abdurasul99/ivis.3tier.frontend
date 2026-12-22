@@ -17,7 +17,7 @@ import 'objects3d_view_controller.dart';
 const String _viewType = 'ivis-objects3d';
 
 // Bump when web/objects3d/*.js changes, so browsers fetch the new module.
-const String _assetVersion = '20261218-1';
+const String _assetVersion = '20261222-1';
 
 bool _factoryRegistered = false;
 Future<bool>? _moduleLoad;

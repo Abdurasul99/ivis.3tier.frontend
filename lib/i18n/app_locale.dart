@@ -268,6 +268,7 @@ const Map<String, String> _englishText = <String, String>{
   '뒤에서': 'Behind',
   '위에서': 'Top',
   '자유 시점': 'Free view',
+  '전체 보기': 'Show all',
   '등록된 위치 기준': 'Placed at the registered location',
   '추정 위치 기준': 'Placed at the estimated location',
   '위치 미등록 · 객체 중심 기준': 'No registered location · centred on its objects',

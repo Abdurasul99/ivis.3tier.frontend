@@ -38,8 +38,19 @@ const COLORS = {
 };
 
 const RING_RADII = [10, 20, 30, 50];
-const MAX_LABELS = 10;
-const LABEL_RANGE_M = 60;
+// Every object on screen is marked: the nearest ones that fit get a label, the others a dot in
+// the colour of their type. Objects outside the picture get an arrow at its edge.
+const MAX_LABELS = 24;
+const LABEL_RANGE_M = 150;
+const MAX_DOTS = 200;
+const MAX_EDGE_ARROWS = 8;
+const EDGE_RANGE_M = 60;
+// "Show all" camera: objects up to this far from the device are brought into the picture; the
+// picture is framed anew only when an object leaves it or it has become much too wide.
+const FIT_RANGE_M = 160;
+const FIT_LOOSE = 0.62;
+const FIT_MIN_M = 28; // nearest and farthest camera of "show all"
+const FIT_MAX_M = 240;
 const SNAP_DISTANCE_M = 40; // a jump longer than this is drawn at once, not slid
 const APPEAR_MS = 260;
 const LEAVE_MS = 320;
@@ -2228,23 +2239,56 @@ function roundedRect(path, hx, hz, r) {
   path.quadraticCurveTo(-hx, -hz, -hx + r, -hz);
 }
 
-// Thin outline in the type colour around the object (a ring for a person).
+// Mark in the type colour on the ground under the object: a see-through pad with a solid edge and
+// an arrow head at the front (a disc for a person). The sensors report no colours, so many cars
+// are drawn grey or black and were hard to see on the asphalt with a thin outline only.
 function footprint(dims, color) {
-  const geo = dims
-    ? cachedGeometry(`fp:${q(dims[0])}:${q(dims[1])}`, () => {
-      const hx = dims[0] / 2 + 0.3;
-      const hz = dims[1] / 2 + 0.3;
-      const rad = Math.min(0.5, hz * 0.6);
+  // lighter than the type colour: dark blue and brown disappear on dark asphalt
+  const bright = `#${new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.08).getHexString()}`;
+  const g = new THREE.Group();
+  const flat = (key, build) => cachedGeometry(key, () => build().rotateX(-Math.PI / 2));
+  const put = (geo, opacity) => g.add(new THREE.Mesh(geo, flatMaterial(`fp:${bright}:${opacity}`, bright, opacity)));
+  if (dims) {
+    const id = `${q(dims[0])}:${q(dims[1])}`;
+    const hx = dims[0] / 2 + 0.4;
+    const hz = dims[1] / 2 + 0.4;
+    const rad = Math.min(0.5, hz * 0.6);
+    const edge = 0.14;
+    put(flat(`fp:pad:${id}`, () => {
+      const shape = new THREE.Shape();
+      roundedRect(shape, hx, hz, rad);
+      return new THREE.ShapeGeometry(shape, 6);
+    }), 0.45);
+    put(flat(`fp:edge:${id}`, () => {
       const shape = new THREE.Shape();
       roundedRect(shape, hx, hz, rad);
       const hole = new THREE.Path();
-      roundedRect(hole, hx - 0.06, hz - 0.06, Math.max(0.05, rad - 0.06));
+      roundedRect(hole, hx - edge, hz - edge, Math.max(0.05, rad - edge));
       shape.holes.push(hole);
-      return new THREE.ShapeGeometry(shape, 6).rotateX(-Math.PI / 2);
-    })
-    : cachedGeometry('fp:person', () => new THREE.RingGeometry(0.42, 0.48, 40).rotateX(-Math.PI / 2));
-  const m = new THREE.Mesh(geo, flatMaterial(`fp:${color}`, color, 0.6));
-  m.position.y = 0.025;
+      return new THREE.ShapeGeometry(shape, 6);
+    }), 0.95);
+  } else {
+    put(flat('fp:person:pad', () => new THREE.CircleGeometry(0.62, 32)), 0.45);
+    put(flat('fp:person:edge', () => new THREE.RingGeometry(0.5, 0.62, 40)), 0.95);
+  }
+  g.position.y = 0.025;
+  return g;
+}
+
+// Arrow head in front of a vehicle: where it is facing.
+function headingMark(dims, color) {
+  const bright = `#${new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.08).getHexString()}`;
+  const half = clamp(dims[1] / 2, 0.35, 0.9);
+  const geo = cachedGeometry(`fp:front:${q(half)}`, () => {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, half);
+    shape.lineTo(half * 1.1, 0);
+    shape.lineTo(0, -half);
+    shape.closePath();
+    return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+  });
+  const m = new THREE.Mesh(geo, flatMaterial(`fp:${bright}:0.95`, bright, 0.95));
+  m.position.set(dims[0] / 2 + 0.6, 0.025, 0);
   return m;
 }
 
@@ -2512,7 +2556,8 @@ function buildRibbon() {
 
 function buildRings() {
   const g = new THREE.Group();
-  const mat = flatMaterial('distance-ring', COLORS.ring, 0.95);
+  // faint: strong rings looked like road markings
+  const mat = flatMaterial('distance-ring', COLORS.ring, 0.45);
   for (const r of RING_RADII) {
     const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.09, r + 0.09, 160), mat);
     ring.rotation.x = -Math.PI / 2;
@@ -3715,6 +3760,13 @@ function injectStyle() {
   font-size:11px;font-weight:600;color:#1f2933;background:rgba(255,255,255,.94);border-radius:6px;padding:2px 7px 2px 6px;
   border-left:3px solid #757575;box-shadow:0 1px 4px rgba(0,0,0,.12);font-variant-numeric:tabular-nums}
 .ivis3d-label.sel{outline:2px solid #005cb2}
+.ivis3d-dot{position:absolute;left:0;top:0;width:11px;height:11px;box-sizing:border-box;border-radius:50%;
+  border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.45);pointer-events:none}
+.ivis3d-edge{position:absolute;left:0;top:0;display:flex;align-items:center;gap:4px;white-space:nowrap;pointer-events:none;
+  font-size:11px;font-weight:600;color:#1f2933;background:rgba(255,255,255,.94);border-radius:999px;padding:3px 8px 3px 5px;
+  box-shadow:0 1px 4px rgba(0,0,0,.2);font-variant-numeric:tabular-nums}
+.ivis3d-edge svg{width:14px;height:14px;display:block}
+.ivis3d-root.compact .ivis3d-dot{width:8px;height:8px;border-width:1.5px}
 .ivis3d-ringlabel{position:absolute;left:0;top:0;transform:translate(-50%,-50%);font-size:10px;color:#52606d;
   pointer-events:none;font-variant-numeric:tabular-nums}
 .ivis3d-devlabel{position:absolute;left:0;top:0;transform:translate(-50%,-120%);font-size:11px;font-weight:700;color:#fff;
@@ -3909,6 +3961,8 @@ class View {
     });
     this.devLabel = div('ivis3d-devlabel', this.root);
     this.devLabel.style.display = 'none';
+    this.dots = []; // made when needed, see updateOverlay
+    this.edges = [];
     this.labels = [];
     for (let i = 0; i < (this.opts.compact ? 4 : MAX_LABELS + 1); i++) {
       const d = div('ivis3d-label', this.root);
@@ -4154,6 +4208,11 @@ class View {
     if (this.mode === 'orbit') return;
     const center = this.focusPoint(new THREE.Vector3());
     this.orbit.pan.set(0, 0, 0);
+    if (this.mode === 'all') {
+      // go on from the framed picture: it looks at the middle of the objects, not at the device
+      this.orbit.pan.set(this.camLook.x - center.x, 0, this.camLook.z - center.z);
+      center.add(this.orbit.pan);
+    }
     const offset = this.camera.position.clone().sub(center);
     const s = new THREE.Spherical().setFromVector3(offset);
     this.orbit.radius = clamp(s.radius, 6, 260);
@@ -4162,8 +4221,23 @@ class View {
     this.setMode('orbit', false);
   }
 
+  // Start and end of the haze; an infra view looks further, so it starts later. `dist`: distance
+  // of the camera in "show all", where the haze must begin behind the objects.
+  setHaze(dist) {
+    const infra = this.kind === 'infra';
+    const near = Math.max(infra ? 120 : 75, dist ? dist + 90 : 0);
+    const far = Math.max(infra ? 340 : 230, dist ? dist + 260 : 0);
+    if (this.scene.fog.near === near && this.scene.fog.far === far) return;
+    this.scene.fog.near = near;
+    this.scene.fog.far = far;
+    this.camera.far = far + 10;
+    this.camera.updateProjectionMatrix();
+  }
+
   setMode(mode, reset = true) {
     this.mode = mode;
+    this.fit = null;
+    this.setHaze(0);
     if (mode === 'orbit' && reset) {
       this.orbit.pan.set(0, 0, 0);
       // an infra view starts high and further away so that near objects are not oversized
@@ -4173,7 +4247,7 @@ class View {
       const yaw = this.egoTrack ? this.egoTrack.cur.yaw : 0;
       // behind the vehicle; for an infra the camera stands south and looks north, for one at an
       // estimated site it stands behind the sensor and looks the way the sensor does
-      this.orbit.theta = this.kind === 'infra' ? this.infraTheta() : -Math.PI / 2 - yaw;
+      this.orbit.theta = this.kind === 'infra' ? this.infraTheta() : yaw - Math.PI / 2;
     }
     for (const b of this.cams.querySelectorAll('button')) {
       b.classList.toggle('active', b.dataset.mode === mode);
@@ -4231,13 +4305,10 @@ class View {
       this.lastFrameAt = 0;
       this.lastTs = null;
       this.camsKey = null;
-      this.mode = this.kind === 'infra' ? 'orbit' : 'chase';
+      // an infra starts with all its objects in the picture (the small preview: a near view)
+      this.mode = this.kind !== 'infra' ? 'chase' : this.opts.compact ? 'orbit' : 'all';
       this.modeReset = true;
-      // an infra view looks further, so the haze starts later
-      this.scene.fog.near = this.kind === 'infra' ? 120 : 75;
-      this.scene.fog.far = this.kind === 'infra' ? 340 : 230;
-      this.camera.far = this.scene.fog.far + 10;
-      this.camera.updateProjectionMatrix();
+      this.setHaze(0);
       this.hd.setOrigin(null);
       this.setTrail([]);
     }
@@ -4641,6 +4712,8 @@ class View {
     g.add(blobShadow(fig.foot[0], fig.foot[1]));
     const foot = footprint(fig.kind === 'pedestrian' || fig.ring ? null : fig.foot, o.color);
     g.add(foot);
+    // a box (unknown type) has no known front
+    if (fig.kind !== 'pedestrian' && !fig.ring && fig.kind !== 'box') g.add(headingMark(fig.foot, o.color));
     t.foot = foot;
     t.modelH = fig.height;
     t.group = g;
@@ -4730,11 +4803,13 @@ class View {
       const pole = !!this.rsuPos && (this.rsuPos.reg || !this.hd.covered);
       if (this.rsuBody.visible !== pole) this.rsuBody.visible = pole;
     }
-    this.sun.position.set(focus.x + 28, 46, focus.z + 18);
-    this.sun.target.position.copy(focus);
-
     this.updateCamera(focus, dt);
-    this.hd.update(focus, now);
+    // map tiles and shadows belong where the camera looks: "show all" and the free camera can
+    // look at a place far from the device
+    const seen = this.mode === 'all' || this.mode === 'orbit' ? new THREE.Vector3(this.camLook.x, 0, this.camLook.z) : focus;
+    this.sun.position.set(seen.x + 28, 46, seen.z + 18);
+    this.sun.target.position.copy(seen);
+    this.hd.update(seen, now);
     this.updateLamps(now);
     if (now - this.sitAt > 250) {
       this.sitAt = now;
@@ -4795,6 +4870,67 @@ class View {
     t.limbs.arms[1].rotation.z = swing * 0.8;
   }
 
+  // Camera of "show all": looks down at the middle of the device and its objects from the
+  // distance at which all of them are in the picture. Kept relative to the device (this.fit), so
+  // it travels with a vehicle and stands still over a junction while everything stays in view.
+  fitCamera(focus, pos, look) {
+    if (this.egoTrack && (!this.fit || Math.abs(angleDelta(this.fit.yaw, this.egoTrack.cur.yaw)) > Math.PI / 4)) this.fit = null;
+    const shown = [...this.tracks.values()].filter((t) => !t.leaving && t.group && t.group.visible);
+    let near = shown.filter((t) => t.data.dist <= FIT_RANGE_M);
+    const pts = this.egoTrack || this.rsu.visible ? [new THREE.Vector3(0, 0, 0)] : [];
+    if (this.rsu.visible) pts[0].set(this.rsu.position.x - focus.x, 0, this.rsu.position.z - focus.z);
+    if (!near.length && shown.length && !this.egoTrack) {
+      // a registered location that does not match the objects: the objects, without the pole
+      const first = shown.reduce((a, b) => (a.data.dist <= b.data.dist ? a : b));
+      near = shown.filter((t) => Math.hypot(t.cur.x - first.cur.x, t.cur.y - first.cur.y) <= FIT_RANGE_M);
+      pts.length = 0;
+    }
+    for (const t of near) {
+      // both ends of the object: a long trailer was cut when only its middle was in the picture
+      const hx = (Math.cos(t.cur.yaw) * t.data.l) / 2;
+      const hy = (Math.sin(t.cur.yaw) * t.data.l) / 2;
+      const x = t.cur.x - focus.x;
+      const z = -t.cur.y - focus.z;
+      pts.push(new THREE.Vector3(x + hx, 0, z - hy), new THREE.Vector3(x - hx, 0, z + hy));
+    }
+    // behind the vehicle; turned with it only after a real turn, so the picture stays calm
+    const yaw = this.egoTrack ? this.egoTrack.cur.yaw : 0;
+    const theta = this.kind === 'infra' ? this.infraTheta() : (this.fit ? this.fit.yaw : yaw) - Math.PI / 2;
+    const phi = 0.8;
+    const back = new THREE.Vector3(Math.sin(phi) * Math.sin(theta), Math.cos(phi), Math.sin(phi) * Math.cos(theta));
+    const right = new THREE.Vector3(Math.cos(theta), 0, -Math.sin(theta));
+    const up = new THREE.Vector3().crossVectors(back, right);
+    const tanV = Math.tan((this.camera.fov * Math.PI) / 360);
+    const tanH = tanV * this.camera.aspect;
+    // distance needed for every point to stay inside the part `room` of the picture
+    const need = (mid, room) => {
+      let d = 0;
+      for (const p of pts) {
+        const v = p.clone().sub(mid);
+        const side = Math.max(Math.abs(v.dot(right)) / (tanH * room), Math.abs(v.dot(up)) / (tanV * room));
+        d = Math.max(d, side + v.dot(back));
+      }
+      return d;
+    };
+    const box = new THREE.Box3().setFromPoints(pts);
+    const mid = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+    const f = this.fit;
+    let anew = !f || Math.abs(f.aspect - this.camera.aspect) > 0.05;
+    if (!anew && f.dist >= FIT_MAX_M) {
+      // as far away as it goes: nothing more fits in, so it only follows a clear shift or a
+      // much smaller group (framing it on every picture made the camera tremble)
+      anew = mid.distanceTo(f.mid) > 25 || need(mid, 0.8) < f.dist * FIT_LOOSE;
+    } else if (!anew) {
+      anew = need(f.mid, 0.95) > f.dist || need(f.mid, 0.8) < f.dist * FIT_LOOSE;
+    }
+    if (anew) {
+      this.fit = { mid, dist: clamp(need(mid, 0.8), FIT_MIN_M, FIT_MAX_M), aspect: this.camera.aspect, yaw: f ? f.yaw : yaw };
+      this.setHaze(this.fit.dist);
+    }
+    look.copy(focus).add(this.fit.mid);
+    pos.copy(look).addScaledVector(back, this.fit.dist);
+  }
+
   updateCamera(focus, dt) {
     const yaw = this.egoTrack ? this.egoTrack.cur.yaw : 0;
     const fwd = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
@@ -4809,8 +4945,12 @@ class View {
       desiredLook.copy(focus);
       if (this.egoTrack) desiredUp.copy(fwd);
       else desiredUp.set(0, 0, -1);
+    } else if (this.mode === 'all') {
+      this.fitCamera(focus, desiredPos, desiredLook);
     } else {
       const o = this.orbit;
+      // zoomed far out (also right after "show all") the objects must not fade into the haze
+      this.setHaze(o.radius > 60 ? Math.round(o.radius / 10) * 10 : 0);
       const center = focus.clone().add(o.pan);
       desiredPos.set(
         center.x + o.radius * Math.sin(o.phi) * Math.sin(o.theta),
@@ -4850,18 +4990,75 @@ class View {
     return [sx, sy];
   }
 
+  // Dot number i over an object without a label; false when there are too many.
+  placeDot(i, p, color) {
+    if (i >= MAX_DOTS) return false;
+    let el = this.dots[i];
+    if (!el) {
+      el = div('ivis3d-dot', this.root);
+      this.root.insertBefore(el, this.hud); // under the labels and the HUD
+      this.dots.push(el);
+    }
+    el.style.display = 'block';
+    el.style.backgroundColor = color;
+    el.style.transform = `translate(${p[0]}px,${p[1]}px) translate(-50%,-50%)`;
+    return true;
+  }
+
+  // Arrow number i at the edge of the picture towards an object outside it, with its distance.
+  // False when its place is taken (by the HUD, a button or the arrow of a nearer object).
+  placeEdge(i, t, y, viewW, viewH, taken) {
+    const v = this.tmp.set(t.cur.x, y, -t.cur.y).applyMatrix4(this.camera.matrixWorldInverse);
+    // direction on the screen; an object behind the camera is shown at the lower edge
+    const depth = Math.max(0.1, Math.abs(v.z));
+    let dx = v.x / depth;
+    let dy = -v.y / depth;
+    if (v.z > 0) dy = Math.abs(dy) + 0.5;
+    const len = Math.hypot(dx, dy);
+    if (!(len > 1e-6)) return false;
+    dx /= len;
+    dy /= len;
+    const w = 64;
+    const h = 22;
+    const halfW = viewW / 2 - w / 2 - 8;
+    const halfH = viewH / 2 - h / 2 - 8;
+    if (halfW < 40 || halfH < 40) return false;
+    const k = Math.min(halfW / Math.max(1e-6, Math.abs(dx)), halfH / Math.max(1e-6, Math.abs(dy)));
+    const x = viewW / 2 + dx * k;
+    const yy = viewH / 2 + dy * k;
+    const rect = [x - w / 2, yy - h / 2, w, h];
+    if (taken.some((b) => rect[0] < b[0] + b[2] && rect[0] + w > b[0] && rect[1] < b[1] + b[3] && rect[1] + h > b[1])) return false;
+    taken.push(rect);
+    let e = this.edges[i];
+    if (!e) {
+      const el = div('ivis3d-edge', this.root);
+      el.innerHTML = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M14 7 1 11.5 1 2.5z"/></svg><span></span>';
+      e = { el, arrow: el.querySelector('svg'), text: el.querySelector('span') };
+      this.edges.push(e);
+    }
+    e.el.style.display = 'flex';
+    e.el.style.transform = `translate(${x}px,${yy}px) translate(-50%,-50%)`;
+    e.arrow.style.transform = `rotate(${(Math.atan2(dy, dx) * 180) / Math.PI}deg)`;
+    e.arrow.style.fill = t.data.color;
+    e.text.textContent = `${Math.round(t.data.dist)} m`;
+    return true;
+  }
+
   updateOverlay(focus) {
-    // object labels: the nearest ones and the selected one
+    // objects: a label on the nearest ones and the selected one, a dot on every other
     const selected = this.frame ? this.frame.selected : null;
+    // an object that has a label keeps it a little longer: labels and dots do not flicker when
+    // two objects are about equally far
+    const rank = (t) => t.data.dist * (t.labelled ? 0.8 : 1);
     const list = [];
     for (const [k, t] of this.tracks) {
       if (!t.data || t.leaving || !t.group || !t.group.visible) continue;
-      if (k === selected || t.data.dist <= LABEL_RANGE_M) list.push([k, t]);
+      list.push([k, t]);
     }
-    list.sort((a, b) => (a[0] === selected ? -1 : b[0] === selected ? 1 : a[1].data.dist - b[1].data.dist));
+    list.sort((a, b) => (a[0] === selected ? -1 : b[0] === selected ? 1 : rank(a[1]) - rank(b[1])));
     // a label is skipped when it would cover the HUD, the buttons or a nearer object's label
     const base = this.root.getBoundingClientRect();
-    const taken = [this.hud, this.status, this.cams, this.compass].map((el) => {
+    const taken = [this.hud, this.status, this.cams, this.compass, this.devLabel].map((el) => {
       const r = el.getBoundingClientRect();
       return [r.left - base.left - 4, r.top - base.top - 4, r.width + 8, r.height + 8];
     });
@@ -4869,10 +5066,25 @@ class View {
     const viewW = this.root.clientWidth;
     const viewH = this.root.clientHeight;
     let used = 0;
+    let dots = 0;
+    let edges = 0;
     for (const [k, t] of list) {
-      if (used >= this.labels.length) break;
-      const p = this.project(t.cur.x, Math.max(t.data.h || 0, t.modelH || 0) + 0.45, -t.cur.y);
-      if (!p) continue;
+      t.labelled = false;
+      const topY = Math.max(t.data.h || 0, t.modelH || 0) + 0.45;
+      const p = this.project(t.cur.x, topY, -t.cur.y);
+      if (!p || p[0] < 0 || p[0] > viewW || p[1] < 0 || p[1] > viewH) {
+        if (!this.opts.compact && edges < MAX_EDGE_ARROWS && t.data.dist <= EDGE_RANGE_M
+          && this.placeEdge(edges, t, topY, viewW, viewH, taken)) {
+          edges++;
+          continue;
+        }
+        if (!p) continue;
+      }
+      const dotAt = [p[0], p[1]];
+      if (used >= this.labels.length || (k !== selected && t.data.dist > LABEL_RANGE_M)) {
+        if (this.placeDot(dots, dotAt, t.data.color)) dots++;
+        continue;
+      }
       const text = t.data.label || '';
       let w = 18;
       for (const ch of text) w += /[가-힣]/.test(ch) ? 11.5 : 6.6;
@@ -4880,8 +5092,12 @@ class View {
       if (viewW > w + 8) p[0] = Math.min(Math.max(p[0], w / 2 + 4), viewW - w / 2 - 4);
       if (viewH > 30) p[1] = Math.min(Math.max(p[1], 26), viewH - 4);
       const rect = [p[0] - w / 2, p[1] - 22, w, 22];
-      if (k !== selected && overlaps(rect)) continue;
+      if (k !== selected && overlaps(rect)) {
+        if (this.placeDot(dots, dotAt, t.data.color)) dots++;
+        continue;
+      }
       taken.push(rect);
+      t.labelled = true;
       const el = this.labels[used++];
       el.style.display = 'block';
       el.textContent = text;
@@ -4890,6 +5106,8 @@ class View {
       el.style.transform = `translate(${p[0]}px,${p[1]}px) translate(-50%,-100%)`;
     }
     for (let i = used; i < this.labels.length; i++) this.labels[i].style.display = 'none';
+    for (let i = dots; i < this.dots.length; i++) this.dots[i].style.display = 'none';
+    for (let i = edges; i < this.edges.length; i++) this.edges[i].el.style.display = 'none';
 
     // label of the signal head that faces the own vehicle
     const st = this.sitState;
