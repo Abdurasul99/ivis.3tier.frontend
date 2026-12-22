@@ -88,9 +88,9 @@ web/                   index.html
 - 속도는 `velocity_kph`(= mps × 3.6)를 사용합니다. 7번 필드는 이벤트 코드(0~9)이며 속도가 아닙니다.
 - 화면 언어: 기본 한국어, 영어 지원.
 
-## 객체 타입 (명세 261217)
+## 객체 타입
 
-2026-12-18부터 객체 타입은 명세 261217(Autoware ObjectClassification 번호)을 따릅니다. 차량·인프라 모든 장치에 같은 표를 적용합니다.
+차량·인프라 모든 장치에 같은 표를 적용합니다.
 프론트엔드의 3D 화면은 아래 객체를 타입별 3D 모델로 보여 주고, 지도와 대시보드는 같은 이름·색·아이콘을 씁니다.
 
 | 코드 | 이름 | 3D 화면 | 지도·대시보드 |
@@ -199,9 +199,9 @@ Notes
 - Speed comes from `velocity_kph` (= mps × 3.6). Field 7 is an event code (0–9), not a speed.
 - UI language: Korean by default, English supported.
 
-### Object types (spec 261217)
+### Object types
 
-Since 2026-12-18 object types follow spec 261217 (Autoware ObjectClassification numbers). The same table applies to every device, vehicle and infra.
+The same table applies to every device, vehicle and infra.
 The frontend 3D view draws these objects with a 3D model per type; the map and the dashboard use the same names, colours and icons.
 
 | Code | Name | 3D view | Map / dashboard |
