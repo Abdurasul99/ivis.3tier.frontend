@@ -84,7 +84,7 @@ web/                   index.html
 - 운영 환경에서는 HTTPS / WSS 를 사용하고, 서버 포트는 허용된 IP 에서만 접속되도록 방화벽(보안 그룹)으로 제한합니다.
 
  참고
-- 데이터는 프로토콜 명세 260427 기준이며, 객체 타입은 명세 261217을 따릅니다 (아래 "객체 타입" 참고). 장치 번호 0 도 실제 장치입니다.
+- 데이터는 프로토콜 명세 260427 기준입니다 (객체 타입은 아래 "객체 타입" 참고). 장치 번호 0 도 실제 장치입니다.
 - 속도는 `velocity_kph`(= mps × 3.6)를 사용합니다. 7번 필드는 이벤트 코드(0~9)이며 속도가 아닙니다.
 - 화면 언어: 기본 한국어, 영어 지원.
 
@@ -195,7 +195,7 @@ Security
 - In production use HTTPS / WSS, and restrict the server ports to allowed IPs with a firewall (security group).
 
 Notes
-- Data follows protocol spec 260427; object types follow spec 261217 (see "Object types" below). Device number 0 is a real device.
+- Data follows protocol spec 260427 (for object types see "Object types" below). Device number 0 is a real device.
 - Speed comes from `velocity_kph` (= mps × 3.6). Field 7 is an event code (0–9), not a speed.
 - UI language: Korean by default, English supported.
 
